@@ -7,6 +7,10 @@
 
 **Point-cloud deliverables for land surveyors — with every datum, transformation and command on the record.**
 
+[![dragonhound.dev](https://img.shields.io/badge/dragonhound.dev-argus--survey-1d5f74)](https://dragonhound.dev/packages/survey/)
+[![Docs](https://img.shields.io/badge/docs-docs.dragonhound.dev-2a4a7a)](https://docs.dragonhound.dev/packages/survey/)
+[![Live demo](https://img.shields.io/badge/live_demo-sightline.dragonhound.dev-8f6210)](https://sightline.dragonhound.dev/)
+
 Give it LiDAR, drone photogrammetry (LAS/LAZ/COPC) or terrestrial scans (E57) and it produces what a surveyor hands over: a QA report,
 ground classification, DTM/DSM/CHM, contours, stockpile volumes, cut/fill against a design, long sections,
 change between epochs and a vertical accuracy statement against check points (ASPRS Edition 2). Each job
@@ -217,4 +221,4 @@ See [CLAUDE.md](https://github.com/smk762/argus-survey/blob/main/CLAUDE.md) for 
 and another when a heading that other repos link to (argus-sightline) disappears.
 Follow-ups are [GitHub issues](https://github.com/smk762/argus-survey/issues) — Autodesk interoperability (LandXML, DXF, ReCap) first.
 
-Part of the [Argus suite](https://github.com/smk762?tab=repositories&q=argus). MIT licence.
+Part of the [Argus suite](https://dragonhound.dev/#suite). MIT licence.
