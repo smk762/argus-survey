@@ -518,7 +518,7 @@ def dod_lod_kind(s: JobSidecar, c: ChangeReport) -> str | None:
     if own in s.products:
         return own
     latest = s.change.surface if s.change else (s.changes[-1].surface if s.changes else c.surface)
-    return "dod_lod" if c.surface == latest else None
+    return "dod_lod" if "dod_lod" in s.products and c.surface == latest else None
 
 
 def section_volumes(job: Job) -> str:
