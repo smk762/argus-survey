@@ -45,8 +45,26 @@ _WKT = re.compile(
     r"|VERTCRS|VERTICALCRS|VERT_CS|BOUNDCRS|ENGCRS|ENGINEERINGCRS|LOCAL_CS|DERIVEDPROJCRS|COORDINATEMETADATA)\s*\[",
     re.IGNORECASE,
 )
-_INIT = re.compile(r"\+init=(\S*)")
 _INIT_VALUE = re.compile(r"[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_.-]+")
+# PROJ opens a file (or, with networking on, a URL) for each of these. It drops the '+' (and ';'), and reads
+# "key = a , b" as "key=a,b", so the scan ignores both; it runs over every spelling, as WKT can carry a PROJ string.
+_FILE_PARAM = re.compile(
+    r"(?<![A-Za-z0-9_])(nadgrids|geoidgrids|grids|file|init)\s*=\s*([^\s\"']*(?:\s*,\s*[^\s\"',]*)*)",
+    re.IGNORECASE,
+)
+# A grid is a bare name PROJ resolves in its own data directory: no path, no URL ('@' marks it optional).
+_GRID_NAME = re.compile(r"@?[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+
+def _file_params_ok(text: str) -> bool:
+    for key, value in _FILE_PARAM.findall(text):
+        names = [v.strip() for v in value.split(",")]
+        if key.lower() == "init":
+            if not all(_INIT_VALUE.fullmatch(v) for v in names):
+                return False
+        elif not all(_GRID_NAME.fullmatch(v) and ".." not in v for v in names):
+            return False
+    return True
 
 
 def check_definition(definition: str) -> str:
@@ -57,7 +75,8 @@ def check_definition(definition: str) -> str:
     the definition from this file"; and GDAL (``OSRSetFromUserInput``) opens anything it doesn't
     recognise as a file and fetches ``http(s)://`` URLs — a local file read or an outbound request.
     So this is an allowlist: an authority code, an OGC URN, WKT, PROJJSON or a PROJ string, and
-    nothing else. ``+init=`` may only name ``authority:code`` (PROJ reads ``+init=path:key`` as a file).
+    nothing else. ``+init=`` may only name ``authority:code`` (PROJ reads ``+init=path:key`` as a file), and
+    ``nadgrids``/``geoidgrids``/``grids``/``file`` only bare grid names (PROJ opens a path or fetches a URL).
     """
     text = definition.strip()
     ok = (
@@ -67,7 +86,7 @@ def check_definition(definition: str) -> str:
         or text.startswith("{")
         or text.startswith(("+proj=", "+init="))
     )
-    if text.startswith("+") and not all(_INIT_VALUE.fullmatch(v) for v in _INIT.findall(text)):
+    if not _file_params_ok(text):
         ok = False
     if not ok:
         raise SurveyError(
