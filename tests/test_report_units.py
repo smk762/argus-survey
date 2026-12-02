@@ -59,6 +59,10 @@ def test_a_change_never_borrows_another_surface_dod() -> None:
     assert rep.dod_lod_kind(s, dtm) == "dod_dtm_lod"
     legacy = JobSidecar.model_construct(products=generic, change=dtm, changes=[])  # older sidecar: latest only
     assert rep.dod_lod_kind(legacy, dtm) == "dod_lod"
+    no_lod = JobSidecar.model_construct(products={}, change=dsm, changes=[dtm, dsm])  # no LoD raster was kept
+    assert rep.dod_lod_kind(no_lod, dsm) is None
+    bare = JobSidecar.model_construct(products={}, change=None, changes=[])
+    assert rep.dod_lod_kind(bare, dtm) is None
 
 
 def test_a_change_without_an_lod_raster_draws_none() -> None:

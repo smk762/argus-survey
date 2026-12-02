@@ -15,6 +15,7 @@ than ~1 ground point on average is interpolated, not measured.
 from __future__ import annotations
 
 import math
+import os
 from typing import Any, Literal
 
 import structlog
@@ -112,42 +113,49 @@ def ground(
         return stages
 
     with job.step(STEP):
-        out = job.path(CLASSIFIED_NAME)
-        tiling.run_tiles(job, copc, plan, middle, step=STEP, out=out, expected_count=total, workers=workers)
-        meta = pdal_pipeline(
-            [
-                {"type": "readers.copc", "filename": str(out)},
-                {"type": "filters.stats", "dimensions": "Classification", "count": "Classification"},
-            ],
-            step=STEP,
-            sink=job.sink,
-            stream=True,
-        )
-        cls = next((s for s in parse_stats(meta) if s.name == "Classification"), None)
-        counts = cls.counts if cls else {}
-        n_ground = counts.get("2", 0)
-        n_noise = counts.get("7", 0)
-        if n_ground == 0:
-            raise SurveyError(f"{method} found no ground points — check the parameters (and the data's units)")
-        area = job.sidecar.qa.coverage_area_m2 if job.sidecar.qa else bounds.area
-        g_density = n_ground / area if area > 0 else math.nan
-        report = GroundReport(
-            method=method,
-            preset=preset,
-            params=chosen,
-            outlier_params=OUTLIER_PARAMS,
-            points=total,
-            ground_points=n_ground,
-            ground_percent=round(100.0 * n_ground / total, 3),
-            noise_points=n_noise,
-            ground_density=round(g_density, 3),
-            ground_spacing=round(1.0 / math.sqrt(g_density), 3) if g_density > 0 else math.inf,
-            reset_classes=not keep_classes,
-            normalised_returns=normalise,
-            tiles=len(plan.tiles),
-            tile_size=round(plan.size, 3),
-            tile_buffer=buffer,
-        )
+        final = job.path(CLASSIFIED_NAME)
+        # Classify into a hidden sibling and replace the real file only after the checks below pass, so a
+        # failed re-run leaves the earlier cloud in place, still matching its sidecar records.
+        out = final.with_name(f".pending-{CLASSIFIED_NAME}")
+        try:
+            tiling.run_tiles(job, copc, plan, middle, step=STEP, out=out, expected_count=total, workers=workers)
+            meta = pdal_pipeline(
+                [
+                    {"type": "readers.copc", "filename": str(out)},
+                    {"type": "filters.stats", "dimensions": "Classification", "count": "Classification"},
+                ],
+                step=STEP,
+                sink=job.sink,
+                stream=True,
+            )
+            cls = next((s for s in parse_stats(meta) if s.name == "Classification"), None)
+            counts = cls.counts if cls else {}
+            n_ground = counts.get("2", 0)
+            n_noise = counts.get("7", 0)
+            if n_ground == 0:
+                raise SurveyError(f"{method} found no ground points — check the parameters (and the data's units)")
+            area = job.sidecar.qa.coverage_area_m2 if job.sidecar.qa else bounds.area
+            g_density = n_ground / area if area > 0 else math.nan
+            report = GroundReport(
+                method=method,
+                preset=preset,
+                params=chosen,
+                outlier_params=OUTLIER_PARAMS,
+                points=total,
+                ground_points=n_ground,
+                ground_percent=round(100.0 * n_ground / total, 3),
+                noise_points=n_noise,
+                ground_density=round(g_density, 3),
+                ground_spacing=round(1.0 / math.sqrt(g_density), 3) if g_density > 0 else math.inf,
+                reset_classes=not keep_classes,
+                normalised_returns=normalise,
+                tiles=len(plan.tiles),
+                tile_size=round(plan.size, 3),
+                tile_buffer=buffer,
+            )
+            os.replace(out, final)
+        finally:
+            out.unlink(missing_ok=True)
         job.sidecar.ground = report
         job.add_product(
             "classified", CLASSIFIED_NAME, step=STEP, description=f"Point cloud classified by {method.upper()} (COPC)"
