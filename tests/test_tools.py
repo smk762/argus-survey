@@ -162,6 +162,15 @@ def test_a_missing_working_directory_is_not_reported_as_a_missing_tool(tmp_path)
     assert [r.returncode for r in records] == [tools.RC_NOT_RUN]
 
 
+def test_an_argument_the_os_refuses_is_still_recorded() -> None:
+    """subprocess raises ValueError for an embedded NUL (a CRS definition can carry one): recorded, not lost."""
+    records: list[CommandRecord] = []
+    with pytest.raises(tools.ToolError, match="could not be started") as info:
+        tools.run([sys.executable, "-c", "pass", "a\0b"], step="t", sink=records.append)
+    assert info.value.returncode == tools.RC_NOT_RUN
+    assert [r.returncode for r in records] == [tools.RC_NOT_RUN]
+
+
 def test_a_tool_that_cannot_be_started_is_still_recorded(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """Every launch failure reaches the sink, not only "not found": here a file that is not executable."""
     script = tmp_path / "not-executable"

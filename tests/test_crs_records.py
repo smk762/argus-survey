@@ -193,6 +193,16 @@ def test_coordinate_epoch_is_unwrapped_and_kept() -> None:
         "+proj=longlat +NADGRIDS=/etc/shadow",
         'PROJCS["x",EXTENSION["PROJ4","+proj=longlat +nadgrids=/etc/shadow"]]',
         'GEOGCS["x",EXTENSION["PROJ4_GRIDS","/etc/shadow"]]',
+        # deformation's xy_grids/z_grids and defmodel's model open files too
+        "+proj=pipeline +step +proj=deformation +xy_grids=/etc/shadow +z_grids=x.tif +t_epoch=2020",
+        "+proj=pipeline +step +proj=deformation +xy_grids=x.tif +z_grids=http://169.254.169.254/x",
+        "+proj=pipeline +step +proj=defmodel +model=/etc/shadow",
+        # a WKT2 abridged transformation's PARAMETERFILE, and its PROJJSON form (JSON escapes included)
+        'BOUNDCRS[SOURCECRS[GEOGCRS["x"]],TARGETCRS[GEOGCRS["WGS 84"]],ABRIDGEDTRANSFORMATION["t",METHOD["NTv2"],'
+        'PARAMETERFILE["Latitude and longitude difference file","/etc/shadow"]]]',
+        "BOUNDCRS[ABRIDGEDTRANSFORMATION[METHOD[“NTv2”],PARAMETERFILE[“f”,“../x.gsb”,ID[“EPSG”,8656]]]]",
+        '{"type":"BoundCRS","transformation":{"method":{"name":"NTv2"},"parameters":'
+        '[{"name":"Latitude and longitude difference file","value":"\\/etc\\/shadow"}]}}',
         "",
     ],
 )
@@ -222,6 +232,11 @@ def test_option_or_file_definitions_are_refused(bad: str) -> None:
         "+proj=longlat +geoidgrids=au_ga_AUSGeoid2020_20180201.tif",
         "+proj=pipeline +step +proj=hgridshift +grids=@ntv2_0.gsb,conus",
         'GEOGCS["x",EXTENSION["PROJ4_GRIDS","@conus,@alaska"]]',
+        "+proj=pipeline +step +proj=deformation +xy_grids=nz_linz_nzgd2000-20180701.tif +t_epoch=2020",
+        'BOUNDCRS[ABRIDGEDTRANSFORMATION["t",METHOD["NTv2"],PARAMETERFILE["Latitude and longitude difference '
+        'file","au_icsm_GDA94_GDA2020_conformal.gsb",ID["EPSG",8656]]]]',
+        '{"type":"BoundCRS","transformation":{"parameters":[{"name":"X-axis translation","value":-16.237},'
+        '{"name":"Latitude and longitude difference file","value":"au_icsm_GDA94_GDA2020_conformal.tif"}]}}',
         '{"type": "ProjectedCRS"}',
         "PROJCRS[]",
         'COMPD_CS["GDA94 / MGA zone 50 + AHD height",PROJCS["a/b"],VERT_CS["AHD height"]]',
