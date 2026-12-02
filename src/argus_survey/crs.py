@@ -57,8 +57,8 @@ _FILE_PARAM = re.compile(
 # WKT1's EXTENSION["PROJ4_GRIDS", "a,b"] names grids too, without a key=value.
 _WKT_GRIDS = re.compile(r"PROJ4_GRIDS\"\s*,\s*\"([^\"]*)\"", re.IGNORECASE)
 # WKT2 names a transformation's grid in PARAMETERFILE["<name>","<file>"] (a BOUNDCRS's abridged transformation,
-# say); PROJ opens it as a path. PROJ's WKT reader also takes curly quotes.
-_WKT_PARAMETERFILE = re.compile(r"PARAMETERFILE\s*\[([^\]]*)\]", re.IGNORECASE)
+# say); PROJ opens it as a path. GRIDFILE is checked the same way. PROJ's WKT reader also takes curly quotes.
+_WKT_PARAMETERFILE = re.compile(r"(?:PARAMETERFILE|GRIDFILE)\s*\[([^\]]*)\]", re.IGNORECASE)
 _WKT_QUOTED = re.compile(r"[\"“”]((?:\"\"|[^\"“”])*)[\"“”]")
 # A grid is a bare name PROJ resolves in its own data directory: no path, no URL ('@' marks it optional).
 _GRID_NAME = re.compile(r"@?[A-Za-z0-9_][A-Za-z0-9_.-]*")
@@ -113,6 +113,8 @@ def check_definition(definition: str) -> str:
     ``nadgrids``/``geoidgrids``/``grids``/``xy_grids``/``z_grids``/``file``/``model`` (and WKT's ``PROJ4_GRIDS``
     and ``PARAMETERFILE``, and a PROJJSON parameter's string value) only bare grid names (PROJ opens a path or
     fetches a URL).
+
+    Returns the definition as checked (stripped); callers pass that, not their own copy, to the tool.
     """
     text = definition.strip()
     ok = (
@@ -131,7 +133,7 @@ def check_definition(definition: str) -> str:
         raise SurveyError(
             f"{definition!r} is not a CRS definition; give an EPSG code (EPSG:7850+5711), WKT, PROJJSON or a PROJ string"
         )
-    return definition
+    return text
 
 
 class ParsedOperation(OperationCandidate):
@@ -196,8 +198,8 @@ def select_operation(
     to pin a specific candidate; otherwise PROJ's ranking is used, skipping candidates whose grids
     are absent. Ballpark operations are never candidates.
     """
-    check_definition(source)
-    check_definition(target)
+    source = check_definition(source)
+    target = check_definition(target)
     argv = ["projinfo", "-s", source, "-t", target, "--hide-ballpark", "-o", "PROJ"]
     if bbox_lonlat is not None:
         argv += ["--spatial-test", "contains", "--bbox", ",".join(f"{v:.6f}" for v in bbox_lonlat)]
@@ -378,7 +380,7 @@ def record_from_pdal_srs(srs: dict[str, Any]) -> CrsRecord | None:
 
 def describe(definition: str, *, sink: CommandSink | None = None, step: str = "crs", source: str = "user") -> CrsRecord:
     """Resolve any PROJ CRS definition (``EPSG:7850+5711``, WKT, PROJJSON) to a record."""
-    check_definition(definition)
+    definition = check_definition(definition)
     try:
         pj = run_json(["projinfo", "-o", "PROJJSON", "-q", definition], step=step, sink=sink)
     except SurveyError as exc:
@@ -390,7 +392,7 @@ def describe(definition: str, *, sink: CommandSink | None = None, step: str = "c
 
 def promote_3d(definition: str, *, sink: CommandSink | None = None, step: str = "crs") -> str:
     """A 2D CRS promoted to 3D (ellipsoidal height on its own datum), as single-line WKT2."""
-    check_definition(definition)
+    definition = check_definition(definition)
     out = run(["projinfo", "--3d", "-o", "WKT2_2019", "--single-line", "-q", definition], step=step, sink=sink)
     return out.stdout.strip()
 
@@ -476,7 +478,7 @@ def lonlat_bbox(
     An extent across the antimeridian comes back with west > east (the GeoJSON/STAC convention, and what
     ``projinfo --bbox`` expects), not as a near-global box.
     """
-    check_definition(definition)
+    definition = check_definition(definition)
     xs = (bounds.minx, (bounds.minx + bounds.maxx) / 2, bounds.maxx)
     ys = (bounds.miny, (bounds.miny + bounds.maxy) / 2, bounds.maxy)
     pts = "\n".join(f"{x!r} {y!r}" for x in xs for y in ys) + "\n"
