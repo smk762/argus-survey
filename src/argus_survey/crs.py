@@ -52,6 +52,8 @@ _FILE_PARAM = re.compile(
     r"(?<![A-Za-z0-9_])(nadgrids|geoidgrids|grids|file|init)\s*=\s*([^\s\"']*(?:\s*,\s*[^\s\"',]*)*)",
     re.IGNORECASE,
 )
+# WKT1's EXTENSION["PROJ4_GRIDS", "a,b"] names grids too, without a key=value.
+_WKT_GRIDS = re.compile(r"PROJ4_GRIDS\"\s*,\s*\"([^\"]*)\"", re.IGNORECASE)
 # A grid is a bare name PROJ resolves in its own data directory: no path, no URL ('@' marks it optional).
 _GRID_NAME = re.compile(r"@?[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
@@ -63,6 +65,9 @@ def _file_params_ok(text: str) -> bool:
             if not all(_INIT_VALUE.fullmatch(v) for v in names):
                 return False
         elif not all(_GRID_NAME.fullmatch(v) and ".." not in v for v in names):
+            return False
+    for value in _WKT_GRIDS.findall(text):
+        if not all(_GRID_NAME.fullmatch(v.strip()) and ".." not in v for v in value.split(",")):
             return False
     return True
 
@@ -76,7 +81,8 @@ def check_definition(definition: str) -> str:
     recognise as a file and fetches ``http(s)://`` URLs — a local file read or an outbound request.
     So this is an allowlist: an authority code, an OGC URN, WKT, PROJJSON or a PROJ string, and
     nothing else. ``+init=`` may only name ``authority:code`` (PROJ reads ``+init=path:key`` as a file), and
-    ``nadgrids``/``geoidgrids``/``grids``/``file`` only bare grid names (PROJ opens a path or fetches a URL).
+    ``nadgrids``/``geoidgrids``/``grids``/``file`` (and WKT's ``PROJ4_GRIDS``) only bare grid names (PROJ opens
+    a path or fetches a URL).
     """
     text = definition.strip()
     ok = (
