@@ -12,6 +12,7 @@ degrading, and the sidecar records the operation that was actually applied.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -49,13 +50,22 @@ _INIT_VALUE = re.compile(r"[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_.-]+")
 # PROJ opens a file (or, with networking on, a URL) for each of these. It drops the '+' (and ';'), and reads
 # "key = a , b" as "key=a,b", so the scan ignores both; it runs over every spelling, as WKT can carry a PROJ string.
 _FILE_PARAM = re.compile(
-    r"(?<![A-Za-z0-9_])(nadgrids|geoidgrids|grids|file|init)\s*=\s*([^\s\"']*(?:\s*,\s*[^\s\"',]*)*)",
+    r"(?<![A-Za-z0-9_])(nadgrids|geoidgrids|xy_grids|z_grids|grids|file|model|init)\s*=\s*"
+    r"([^\s\"']*(?:\s*,\s*[^\s\"',]*)*)",
     re.IGNORECASE,
 )
 # WKT1's EXTENSION["PROJ4_GRIDS", "a,b"] names grids too, without a key=value.
 _WKT_GRIDS = re.compile(r"PROJ4_GRIDS\"\s*,\s*\"([^\"]*)\"", re.IGNORECASE)
+# WKT2 names a transformation's grid in PARAMETERFILE["<name>","<file>"] (a BOUNDCRS's abridged transformation,
+# say); PROJ opens it as a path. PROJ's WKT reader also takes curly quotes.
+_WKT_PARAMETERFILE = re.compile(r"PARAMETERFILE\s*\[([^\]]*)\]", re.IGNORECASE)
+_WKT_QUOTED = re.compile(r"[\"“”]((?:\"\"|[^\"“”])*)[\"“”]")
 # A grid is a bare name PROJ resolves in its own data directory: no path, no URL ('@' marks it optional).
 _GRID_NAME = re.compile(r"@?[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+
+def _grids_ok(value: str) -> bool:
+    return all(_GRID_NAME.fullmatch(v.strip()) is not None and ".." not in v for v in value.split(","))
 
 
 def _file_params_ok(text: str) -> bool:
@@ -64,11 +74,30 @@ def _file_params_ok(text: str) -> bool:
         if key.lower() == "init":
             if not all(_INIT_VALUE.fullmatch(v) for v in names):
                 return False
-        elif not all(_GRID_NAME.fullmatch(v) and ".." not in v for v in names):
+        elif not _grids_ok(value):
             return False
-    for value in _WKT_GRIDS.findall(text):
-        if not all(_GRID_NAME.fullmatch(v.strip()) and ".." not in v for v in value.split(",")):
+    if not all(_grids_ok(value) for value in _WKT_GRIDS.findall(text)):
+        return False
+    for body in _WKT_PARAMETERFILE.findall(text):
+        quoted = _WKT_QUOTED.findall(body)
+        if len(quoted) < 2 or not _grids_ok(quoted[1]):
             return False
+    return True
+
+
+def _projjson_files_ok(node: Any) -> bool:
+    """PROJJSON names a grid as a parameter with a string value; JSON escapes (``\\/``) hide it from a text scan."""
+    if isinstance(node, dict):
+        params = node.get("parameters")
+        if isinstance(params, list):
+            for p in params:
+                if isinstance(p, dict) and isinstance(p.get("value"), str) and not _grids_ok(p["value"]):
+                    return False
+        return all(_projjson_files_ok(v) for v in node.values())
+    if isinstance(node, list):
+        return all(_projjson_files_ok(v) for v in node)
+    if isinstance(node, str):
+        return _file_params_ok(node)
     return True
 
 
@@ -81,8 +110,9 @@ def check_definition(definition: str) -> str:
     recognise as a file and fetches ``http(s)://`` URLs — a local file read or an outbound request.
     So this is an allowlist: an authority code, an OGC URN, WKT, PROJJSON or a PROJ string, and
     nothing else. ``+init=`` may only name ``authority:code`` (PROJ reads ``+init=path:key`` as a file), and
-    ``nadgrids``/``geoidgrids``/``grids``/``file`` (and WKT's ``PROJ4_GRIDS``) only bare grid names (PROJ opens
-    a path or fetches a URL).
+    ``nadgrids``/``geoidgrids``/``grids``/``xy_grids``/``z_grids``/``file``/``model`` (and WKT's ``PROJ4_GRIDS``
+    and ``PARAMETERFILE``, and a PROJJSON parameter's string value) only bare grid names (PROJ opens a path or
+    fetches a URL).
     """
     text = definition.strip()
     ok = (
@@ -94,6 +124,9 @@ def check_definition(definition: str) -> str:
     )
     if not _file_params_ok(text):
         ok = False
+    if ok and text.startswith("{"):
+        with contextlib.suppress(ValueError):  # not JSON after all: PROJ refuses it, and the text scan has run
+            ok = _projjson_files_ok(json.loads(text))
     if not ok:
         raise SurveyError(
             f"{definition!r} is not a CRS definition; give an EPSG code (EPSG:7850+5711), WKT, PROJJSON or a PROJ string"

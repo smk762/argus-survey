@@ -187,6 +187,11 @@ def run(
             reason = f"could not be started: {exc.strerror or exc}"
         log.warning("tool.not_run", step=step, argv=argv, reason=reason)
         raise ToolError(argv, RC_NOT_RUN, reason) from exc
+    except ValueError as exc:  # an argument the OS can't take (an embedded NUL): still a command on the record
+        record(RC_NOT_RUN)
+        reason = f"could not be started: {exc}"
+        log.warning("tool.not_run", step=step, argv=argv, reason=reason)
+        raise ToolError(argv, RC_NOT_RUN, reason) from exc
     except subprocess.TimeoutExpired as exc:
         record(RC_TIMEOUT)
         stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
