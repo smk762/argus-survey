@@ -6,9 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
 ### Changed
+- **Breaking:** a CRS given as a *name* (`"GDA2020 / MGA zone 50"`) is refused; give an authority code (`EPSG:7850+5711`), OGC URN, WKT, PROJJSON or PROJ string (see Fixed: CRS definitions are an allowlist).
 - **compose.yaml's `survey` (one-shot CLI) and `test` services are marked as not suite peers** (`# nosemgrep: service-peer-label <reason>`), so argus-ci's new `service-peer-label` rule passes. `serve` keeps its labels; nothing else changes.
 - **argus-cortex 0.8 → 0.18**, pinned `>=0.18,<0.19` (base dependency and the `server` extra). Nothing survey uses changed between them: `fs.safe_name`, `server.WriteGuard` and `wire.render_schema` behave as before, and the committed wire schema is byte-identical.
+- **`doctor` lives in `argus_survey.doctor`** (was `argus_survey.tools.doctor`, which is not re-exported); this breaks an import cycle between `tools` and `crs`. The CLI and `/health` are unchanged.
+- Project URLs: Homepage (dragonhound.dev), Documentation (docs.dragonhound.dev, was the GitHub docs tree) and Demo (sightline.dragonhound.dev); README badges for each.
 - **`GET /health` is the Argus suite's `ServiceHealth`** (argus-cortex's `install_health`; argus-cortex#212). `status`, `service`, `version`, `read_only` and `tools` keep their names, values and meaning, so `HealthInfo`, the wire schema and `job.json` are unchanged. The body gains `service_version`, `started_at`, `wire` (`{"survey_version": "1"}`, the `job.json` schema version), `capabilities` (empty), `checks` (empty), `build` and `peer`. No dependency check is registered, so `status` is still always `ok` and the route always answers `200`. Two things a client could notice: the response carries `Cache-Control: no-store`, and `/health` is no longer listed in `/openapi.json`.
 
 ### Added
@@ -18,9 +23,8 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - **Safety:** the CRS allowlist checks every PROJ parameter that opens a file, not just `+init=`. `+nadgrids=`, `+geoidgrids=`, `+grids=` and `+file=` (in a PROJ string, or one embedded in WKT), and WKT's `PROJ4_GRIDS`, may only name bare grids (`@null`, `au_ga_AUSGeoid2020_20180201.tif`). A path or URL there was a local file open, or an outbound request with PROJ networking on.
 - The report's DoD-beyond-LoD figure falls back to the generic `dod_lod` only when the job has that product, instead of naming a raster that was never written.
+- **A failed ground re-run keeps the earlier classified cloud** (#79). Ground classified straight into `ground.copc.laz`, so a re-run that found no ground replaced the file while `job.json` still described the earlier one (its sha256 and size). It now classifies into a hidden sibling and moves it into place only after the checks pass.
 - **`run` honours `force`:** `POST /jobs/{id}/run` accepted `"force": true` but dropped it, so re-running an ingested job was refused ("already ingested") and Sightline's redo from the capture panel never worked. `argus-survey run` gains `--force` to match `ingest`.
-
-### Fixed
 - **`doctor` NAD83(2011) → NAVD88 check** (#69): with no extent, `select_operation` passed no spatial test, and projinfo's default (`contains`, against the CRSs' own areas of use) dropped the CONUS-only GEOID18 operation. It passes `intersects` again when there is no bbox; `contains` still applies to the data's extent.
 
 ### Fixed (ai-code-auditor: 20 findings)
