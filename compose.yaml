@@ -21,7 +21,7 @@ x-survey: &survey
       EXTRAS: server,cli
   # Files written to the mounts belong to you, not root. Bash does not export UID, so set it in .env.
   user: "${UID:-1000}:${GID:-1000}"
-  environment:
+  environment: &survey-env
     HOME: /tmp
     SURVEY_ALLOW_PROCESS: ${SURVEY_ALLOW_PROCESS:-}
     SURVEY_CORS_ORIGINS: ${SURVEY_CORS_ORIGINS:-}
@@ -34,9 +34,17 @@ x-survey: &survey
       read_only: true
       bind: {create_host_path: false}
     - {type: bind, source: "${SURVEY_JOBS_HOST:-./data/jobs}", target: /data/jobs, bind: {create_host_path: false}}
+    # The suite settings file (argus-cortex ADR-0009): /etc/argus/suite.env, owned by root, group argus
+    # (gid 8120), mode 640; `python -m argus_cortex.settings --container` prints the host steps and
+    # `--as <uid>:8120` checks it for this image. The directory, not the file, so a replaced file reaches
+    # a running container and a host without one still starts. A value set in `environment` wins.
+    - /etc/argus:/etc/argus:ro
+  # The suite file's group (argus), so the mode-640 file is readable as ${UID}.
+  group_add:
+    - "8120"
 
 services:
-  survey:
+  survey:  # nosemgrep: service-peer-label  one-shot CLI (`compose run --rm survey <command>`), serves nothing; the peer is `serve`
     <<: *survey
     profiles: [cli]  # one-shot: `docker compose run --rm survey <command>`; never started by `up`
     entrypoint: [argus-survey]
@@ -45,18 +53,27 @@ services:
   serve:
     <<: *survey
     command: [argus-survey, serve, --host, 0.0.0.0, --port, "8107"]
+    environment:
+      <<: *survey-env
+      ARGUS_PEER: survey  # the argus.peer label below, repeated so /health can report it
+    # How the suite finds this service: argus-iris's agents read the labels and build its directory from them.
+    labels:
+      argus.peer: survey
+      argus.service: argus-survey
+      argus.health: /health
+      argus.port: "8107"
     ports:
       - ${SURVEY_BIND:-127.0.0.1}:${SURVEY_PORT:-8107}:8107
     restart: unless-stopped
     healthcheck:
-      test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8107/health', timeout=3)"]
+      test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8107/health?checks=0', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 20s
       start_interval: 2s
 
-  test:
+  test:  # nosemgrep: service-peer-label  test container: runs the suite once, then exits
     image: argus-survey:test
     pull_policy: build
     build:

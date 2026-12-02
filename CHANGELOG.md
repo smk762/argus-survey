@@ -6,6 +6,40 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+### Changed
+- **Breaking:** a CRS given as a *name* (`"GDA2020 / MGA zone 50"`) is refused; give an authority code (`EPSG:7850+5711`), OGC URN, WKT, PROJJSON or PROJ string (see Fixed: CRS definitions are an allowlist).
+- **compose.yaml's `survey` (one-shot CLI) and `test` services are marked as not suite peers** (`# nosemgrep: service-peer-label <reason>`), so argus-ci's new `service-peer-label` rule passes. `serve` keeps its labels; nothing else changes.
+- **argus-cortex 0.8 → 0.18**, pinned `>=0.18,<0.19` (base dependency and the `server` extra). Nothing survey uses changed between them: `fs.safe_name`, `server.WriteGuard` and `wire.render_schema` behave as before, and the committed wire schema is byte-identical.
+- **`doctor` lives in `argus_survey.doctor`** (was `argus_survey.tools.doctor`, which is not re-exported); this breaks an import cycle between `tools` and `crs`. The CLI and `/health` are unchanged.
+- Project URLs: Homepage (dragonhound.dev), Documentation (docs.dragonhound.dev, was the GitHub docs tree) and Demo (sightline.dragonhound.dev); README badges for each.
+- **`GET /health` is the Argus suite's `ServiceHealth`** (argus-cortex's `install_health`; argus-cortex#212). `status`, `service`, `version`, `read_only` and `tools` keep their names, values and meaning, so `HealthInfo`, the wire schema and `job.json` are unchanged. The body gains `service_version`, `started_at`, `wire` (`{"survey_version": "1"}`, the `job.json` schema version), `capabilities` (empty), `checks` (empty), `build` and `peer`. No dependency check is registered, so `status` is still always `ok` and the route always answers `200`. Two things a client could notice: the response carries `Cache-Control: no-store`, and `/health` is no longer listed in `/openapi.json`.
+
+### Added
+- **compose mounts the suite settings file** (argus-cortex ADR-0009): `survey` and `serve` mount `/etc/argus` read-only (the directory, so a host without it still starts) and join group 8120 (`argus`), so the root-owned, mode-640 `/etc/argus/suite.env` is readable as `${UID}`. Survey reads no shared value from the environment, so nothing calls `settings.apply()`.
+- The compose `serve` container carries the suite's discovery labels (`argus.peer: survey`, `argus.service: argus-survey`, `argus.health: /health`, `argus.port: "8107"`), which argus-iris's agents read, and `ARGUS_PEER=survey`, so `/health` reports `peer`. Its healthcheck asks `/health?checks=0`.
+
+### Fixed
+- **Safety:** the CRS allowlist checks every PROJ parameter that opens a file, not just `+init=`. `+nadgrids=`, `+geoidgrids=`, `+grids=` and `+file=` (in a PROJ string, or one embedded in WKT), and WKT's `PROJ4_GRIDS`, may only name bare grids (`@null`, `au_ga_AUSGeoid2020_20180201.tif`). A path or URL there was a local file open, or an outbound request with PROJ networking on.
+- **Safety:** the same rule covers the deformation method's `xy_grids`/`z_grids`, defmodel's `model`, WKT2's `PARAMETERFILE` (as in a `BOUNDCRS`'s abridged transformation) and every string parameter value in PROJJSON, which is parsed so JSON escapes (`\/`) can't hide a path.
+- A command argument the OS can't take (an embedded NUL, say in a CRS definition) is recorded in `job.json` as not run and raised as a `ToolError`, instead of escaping `tools.run` as a bare `ValueError`.
+- A CRS definition reaches `projinfo`/`gdaltransform` exactly as it was checked (stripped), not the caller's unstripped copy; WKT `GRIDFILE[...]` is held to `PARAMETERFILE`'s bare-grid rule.
+- The report's DoD-beyond-LoD figure falls back to the generic `dod_lod` only when the job has that product, instead of naming a raster that was never written.
+- **A failed ground re-run keeps the earlier classified cloud** (#79). Ground classified straight into `ground.copc.laz`, so a re-run that found no ground replaced the file while `job.json` still described the earlier one (its sha256 and size). It now classifies into a hidden sibling and moves it into place only after the checks pass.
+- **`run` honours `force`:** `POST /jobs/{id}/run` accepted `"force": true` but dropped it, so re-running an ingested job was refused ("already ingested") and Sightline's redo from the capture panel never worked. `argus-survey run` gains `--force` to match `ingest`.
+- **`doctor` NAD83(2011) → NAVD88 check** (#69): with no extent, `select_operation` passed no spatial test, and projinfo's default (`contains`, against the CRSs' own areas of use) dropped the CONUS-only GEOID18 operation. It passes `intersects` again when there is no bbox; `contains` still applies to the data's extent.
+
+### Fixed (ai-code-auditor: 20 findings)
+- **Safety:** a CRS definition must be spelled like one: an authority code (`EPSG:7850+5711`), an OGC URN, WKT, PROJJSON or a PROJ string. GDAL opens anything else as a file and fetches `http(s)://` URLs, so a path or URL given as a CRS was a local file read or an outbound request; `+init=` may only name `authority:code`. CRS *names* (`"GDA2020 / MGA zone 50"`) are no longer accepted.
+- **Datums:** with the data's extent known, operation candidates must be valid over the whole of it (`projinfo --spatial-test contains`, was `intersects`). `--operation` ignores surrounding whitespace. A point `gdaltransform` can't place no longer aborts the extent lookup. The 2D CRS taken from a compound PROJJSON keeps a `BoundCRS`'s datum shift. Scale factors refuse when `proj -V` answers for fewer points than it was given.
+- **Accuracy:** check points transformed into a geographic job CRS keep 10 decimals (6 was ~0.1 m of latitude).
+- **QA gaps:** when at least half the covered cells are empty the median density is 0 and no gaps were reported; the empty cells are now the gaps, and the rule says so.
+- **Profile:** a sample with a void on both sides is drawn as a marker instead of vanishing; ticks stay distinct for very small ranges.
+- **Report:** a change's DoD figure is never another surface's raster (the generic `dod_lod` stands in only for the latest comparison).
+- **Runner:** a command that could not be started (not executable, missing working directory) is recorded with exit 126 and no longer reported as a tool missing from PATH. A failed tile cancels the tiles not yet started.
+- Synthetic vegetated check points obey the same exclusions as open ones. The Dockerfile guard reads continued `RUN` lines and every pip spelling; the shell-quoting test goes through a real shell; the web-view test checks the command log is untouched.
+
 ## [0.2.0] - 2026-11-19
 
 ### Fixed (ai-code-auditor sweep: 73 findings fixed, 12 closed as not applicable)

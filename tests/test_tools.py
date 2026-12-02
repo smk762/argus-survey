@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from argus_survey import tools
+from argus_survey import doctor, tools
 from argus_survey.models import CommandRecord
 
 
@@ -96,11 +96,22 @@ def test_pdal_pipeline_records_stages(tmp_path) -> None:  # type: ignore[no-unty
 
 @pytest.mark.tools
 def test_doctor_runs() -> None:
-    report = tools.doctor(verify_grid_digests=False)
+    report = doctor.doctor(verify_grid_digests=False)
     names = {c.name for c in report.checks}
     assert "exe:pdal" in names and "pdal:drivers" in names
     failing = [c for c in report.checks if c.name.startswith(("exe:", "pdal:", "gdal:", "version:")) and not c.ok]
     assert not failing, failing
+
+
+@pytest.mark.tools
+def test_doctor_operations_pass_where_their_grid_is_installed() -> None:
+    """Optional ones too (#69): `doctor --strict` only gates the required checks, so nothing else sees them fail."""
+    for source, target, grid, _required in doctor.DOCTOR_OPERATIONS:
+        if tools.find_grid(grid) is None:
+            continue
+        from argus_survey.crs import select_operation
+
+        assert grid in select_operation(source, target).grids, (source, target)
 
 
 def test_fatal_stderr_turns_exit_zero_into_failure() -> None:
@@ -134,10 +145,39 @@ def test_gdal_algorithm_probe_never_raises(monkeypatch: pytest.MonkeyPatch) -> N
         raise tools.subprocess.TimeoutExpired(["gdal"], 30)
 
     monkeypatch.setattr(tools.subprocess, "run", hang)
-    assert tools._gdal_algorithm_ok("calc") is False
+    assert tools.gdal_algorithm_ok("calc") is False
 
     def broken(*_a, **_kw):  # type: ignore[no-untyped-def]
         raise PermissionError("not executable")
 
     monkeypatch.setattr(tools.subprocess, "run", broken)
-    assert tools._gdal_algorithm_ok("calc") is False
+    assert tools.gdal_algorithm_ok("calc") is False
+
+
+def test_a_missing_working_directory_is_not_reported_as_a_missing_tool(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    records: list[CommandRecord] = []
+    with pytest.raises(tools.ToolError, match="working directory") as info:
+        tools.run([sys.executable, "-c", "pass"], step="t", sink=records.append, cwd=tmp_path / "gone")
+    assert not isinstance(info.value, tools.ToolMissing) and info.value.returncode == tools.RC_NOT_RUN
+    assert [r.returncode for r in records] == [tools.RC_NOT_RUN]
+
+
+def test_an_argument_the_os_refuses_is_still_recorded() -> None:
+    """subprocess raises ValueError for an embedded NUL (a CRS definition can carry one): recorded, not lost."""
+    records: list[CommandRecord] = []
+    with pytest.raises(tools.ToolError, match="could not be started") as info:
+        tools.run([sys.executable, "-c", "pass", "a\0b"], step="t", sink=records.append)
+    assert info.value.returncode == tools.RC_NOT_RUN
+    assert [r.returncode for r in records] == [tools.RC_NOT_RUN]
+
+
+def test_a_tool_that_cannot_be_started_is_still_recorded(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Every launch failure reaches the sink, not only "not found": here a file that is not executable."""
+    script = tmp_path / "not-executable"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o644)
+    records: list[CommandRecord] = []
+    with pytest.raises(tools.ToolError, match="could not be started") as info:
+        tools.run([str(script)], step="t", sink=records.append)
+    assert info.value.returncode == tools.RC_NOT_RUN
+    assert [(r.tool, r.returncode) for r in records] == [("not-executable", tools.RC_NOT_RUN)]

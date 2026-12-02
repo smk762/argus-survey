@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -159,7 +160,58 @@ def test_coordinate_epoch_is_unwrapped_and_kept() -> None:
     assert crs.record_from_projjson(pj).epoch is None
 
 
-@pytest.mark.parametrize("bad", ["--searchpaths", "-s", " -o", "@/etc/passwd", "@job.json"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "--searchpaths",
+        "-s",
+        " -o",
+        "@/etc/passwd",
+        "@job.json",
+        # GDAL (gdaltransform -s_srs) opens what it doesn't recognise as a file, and fetches URLs
+        "/etc/passwd",
+        "../../secrets/site.prj",
+        "/proc/self/environ",
+        "site.prj",
+        "http://169.254.169.254/latest/meta-data",
+        "https://example.com/crs.wkt",
+        "+init=/etc/passwd:x",
+        "+proj=utm +zone=50 +init=../epsg:7850",
+        # PROJ opens every grid/file parameter as a path, or fetches it as a URL with networking on
+        "+proj=longlat +nadgrids=/etc/shadow",
+        "+proj=longlat +nadgrids=@null,/etc/shadow",
+        "+proj=longlat +nadgrids = /etc/shadow",
+        "+proj=longlat +nadgrids=@../../etc/shadow",
+        "+proj=longlat +geoidgrids=..",
+        "+proj=pipeline +step +proj=vgridshift +grids=http://169.254.169.254/x",
+        "+proj=pipeline step proj=hgridshift grids=C:\\x.tif",
+        "+proj=pipeline +step +proj=deformation +file=/proc/self/environ",
+        'GEOGCRS["x",REMARK["+proj=longlat +nadgrids=/etc/shadow"]]',
+        "+proj=longlat +ellps=GRS80 +nadgrids=@null,../../secrets/x.gsb",
+        "+proj=longlat +geoidgrids=./site.gtx",
+        "+proj=pipeline +step +proj=hgridshift +grids=@C:\\grids\\x.tif",
+        "+proj=pipeline +step +proj=tinshift +file=/proc/self/environ",
+        "+proj=longlat +NADGRIDS=/etc/shadow",
+        'PROJCS["x",EXTENSION["PROJ4","+proj=longlat +nadgrids=/etc/shadow"]]',
+        'GEOGCS["x",EXTENSION["PROJ4_GRIDS","/etc/shadow"]]',
+        # deformation's xy_grids/z_grids and defmodel's model open files too
+        "+proj=pipeline +step +proj=deformation +xy_grids=/etc/shadow +z_grids=x.tif +t_epoch=2020",
+        "+proj=pipeline +step +proj=deformation +xy_grids=x.tif +z_grids=http://169.254.169.254/x",
+        "+proj=pipeline +step +proj=defmodel +model=/etc/shadow",
+        # a WKT2 abridged transformation's PARAMETERFILE, and its PROJJSON form (JSON escapes included)
+        'BOUNDCRS[SOURCECRS[GEOGCRS["x"]],TARGETCRS[GEOGCRS["WGS 84"]],ABRIDGEDTRANSFORMATION["t",METHOD["NTv2"],'
+        'PARAMETERFILE["Latitude and longitude difference file","/etc/shadow"]]]',
+        "BOUNDCRS[ABRIDGEDTRANSFORMATION[METHOD[“NTv2”],PARAMETERFILE[“f”,“../x.gsb”,ID[“EPSG”,8656]]]]",
+        '{"type":"BoundCRS","transformation":{"method":{"name":"NTv2"},"parameters":'
+        '[{"name":"Latitude and longitude difference file","value":"\\/etc\\/shadow"}]}}',
+        # a quoted value (PROJ strips the quotes) is never a bare grid name, so it is refused, not skipped
+        '+proj=longlat +nadgrids="/etc/passwd"',
+        "+proj=longlat +nadgrids='/etc/passwd'",
+        '+init="/etc/proj/x:y"',
+        'GEOGCRS["x",REMARK["+proj=longlat +geoidgrids=\\"/etc/x\\""]]',
+        "",
+    ],
+)
 def test_option_or_file_definitions_are_refused(bad: str) -> None:
     with pytest.raises(SurveyError, match="not a CRS definition"):
         crs.describe(bad)
@@ -169,9 +221,53 @@ def test_option_or_file_definitions_are_refused(bad: str) -> None:
         crs.promote_3d(bad)
 
 
-@pytest.mark.parametrize("ok", ["EPSG:7850+5711", "+proj=utm +zone=50 +south", '{"type": "ProjectedCRS"}', "PROJCRS[]"])
+@pytest.mark.parametrize(
+    "ok",
+    [
+        "EPSG:7850+5711",
+        "EPSG:7850+EPSG:5711",
+        "epsg:7850",
+        "OGC:CRS84",
+        "IGNF:LAMB93",
+        "urn:ogc:def:crs:EPSG::7850",
+        "+proj=utm +zone=50 +south",
+        "+init=epsg:7850",
+        "+proj=longlat +ellps=GRS80 +nadgrids=@null,au_icsm_GDA94_GDA2020_conformal.tif",
+        "+proj=pipeline +step +proj=vgridshift +grids=@au_ga_AUSGeoid2020_20180201.tif +multiplier=1",
+        "+proj=longlat +ellps=GRS80 +nadgrids=@null",
+        "+proj=longlat +geoidgrids=au_ga_AUSGeoid2020_20180201.tif",
+        "+proj=pipeline +step +proj=hgridshift +grids=@ntv2_0.gsb,conus",
+        'GEOGCS["x",EXTENSION["PROJ4_GRIDS","@conus,@alaska"]]',
+        "+proj=pipeline +step +proj=deformation +xy_grids=nz_linz_nzgd2000-20180701.tif +t_epoch=2020",
+        'BOUNDCRS[ABRIDGEDTRANSFORMATION["t",METHOD["NTv2"],PARAMETERFILE["Latitude and longitude difference '
+        'file","au_icsm_GDA94_GDA2020_conformal.gsb",ID["EPSG",8656]]]]',
+        '{"type":"BoundCRS","transformation":{"parameters":[{"name":"X-axis translation","value":-16.237},'
+        '{"name":"Latitude and longitude difference file","value":"au_icsm_GDA94_GDA2020_conformal.tif"}]}}',
+        '{"type": "ProjectedCRS"}',
+        "PROJCRS[]",
+        'COMPD_CS["GDA94 / MGA zone 50 + AHD height",PROJCS["a/b"],VERT_CS["AHD height"]]',
+        ' GEOGCRS["GDA2020",\n  DATUM["x"]]',
+    ],
+)
 def test_real_definitions_pass_the_check(ok: str) -> None:
+    assert crs.check_definition(ok) == ok.strip()
+
+
+def test_a_gridfile_names_only_a_bare_grid() -> None:
+    """GRIDFILE[...] is held to PARAMETERFILE's rule: its file must be a bare grid name, never a path."""
+    with pytest.raises(SurveyError, match="not a CRS definition"):
+        crs.check_definition('BOUNDCRS[ABRIDGEDTRANSFORMATION["t",METHOD["NTv2"],GRIDFILE["f","/etc/shadow"]]]')
+    ok = 'BOUNDCRS[ABRIDGEDTRANSFORMATION["t",METHOD["NTv2"],GRIDFILE["f","au_icsm_GDA94_GDA2020_conformal.gsb"]]]'
     assert crs.check_definition(ok) == ok
+
+
+def test_tools_get_the_definition_that_was_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """check_definition validates the stripped text, so that is what reaches the argv, not the caller's copy."""
+    assert crs.check_definition(" EPSG:7850\n") == "EPSG:7850"
+    calls: list[list[str]] = []
+    monkeypatch.setattr(crs, "run", lambda argv, **k: calls.append(list(argv)) or SimpleNamespace(stdout="WKT"))
+    crs.promote_3d("\tEPSG:7850 \n")
+    assert calls[-1][-1] == "EPSG:7850"
 
 
 def test_lon_extent_across_the_antimeridian() -> None:
@@ -181,7 +277,6 @@ def test_lon_extent_across_the_antimeridian() -> None:
 
 
 def test_lonlat_bbox_across_the_antimeridian(monkeypatch: pytest.MonkeyPatch) -> None:
-    from types import SimpleNamespace
 
     from argus_survey.models import Bounds3D
 

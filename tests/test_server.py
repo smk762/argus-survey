@@ -73,10 +73,36 @@ def test_ids_and_steps_validated(roots) -> None:  # type: ignore[no-untyped-def]
 
 
 def test_health_matches_its_model(roots) -> None:  # type: ignore[no-untyped-def]
+    from argus_survey import __version__
     from argus_survey.models import HealthInfo
 
     body = client(roots, False).get("/health").json()
-    assert HealthInfo.model_validate(body).service == "argus-survey"
+    # The fields clients were given (argus-sightline's generated HealthInfo) are all still there, unchanged.
+    info = HealthInfo.model_validate({name: body[name] for name in HealthInfo.model_fields})
+    assert info.service == "argus-survey" and info.status == "ok" and info.read_only is True
+    assert info.version == __version__
+    assert set(body["tools"]) == {"pdal", "gdal", "proj"}
+
+
+def test_health_is_the_suite_service_health(roots, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from argus_cortex.service import ServiceHealth
+
+    from argus_survey.models import SURVEY_VERSION
+
+    monkeypatch.setenv("ARGUS_PEER", "survey")
+    monkeypatch.delenv("ARGUS_BUILD", raising=False)
+    for allow in (False, True):
+        c = client(roots, allow)
+        r = c.get("/health")
+        assert r.status_code == 200
+        health = ServiceHealth.model_validate(r.json())
+        assert (health.service, health.status, health.peer) == ("argus-survey", "ok", "survey")
+        assert health.read_only is (not allow)
+        assert health.wire == {"survey_version": str(SURVEY_VERSION)}
+        assert health.checks == {} and health.build is None
+        # No dependency checks, so the cheap form container healthchecks use is the same body.
+        shallow = c.get("/health?checks=0")
+        assert shallow.status_code == 200 and shallow.json() == r.json()
 
 
 def test_volume_refuses_a_file_and_a_drawn_polygon_together(roots) -> None:  # type: ignore[no-untyped-def]
@@ -184,19 +210,20 @@ def test_run_over_sse_then_read_products(tmp_path: Path) -> None:
     assert c.get("/jobs/demo/report").headers["content-type"].startswith("text/html")
     assert c.get("/jobs/demo/nope").status_code == 404
 
+    n_commands = len(c.get("/jobs/demo").json()["commands"])
     view = c.get("/jobs/demo/web/hillshade").json()
     assert len(view["coordinates"]) == 4 and 115 < view["coordinates"][0][0] < 116
     assert c.get(view["url"]).headers["content-type"] == "image/png"
     contours = c.get("/jobs/demo/web/contours_geojson").json()
     lon, lat = contours["features"][0]["geometry"]["coordinates"][0]
     assert 115 < lon < 116 and -33 < lat < -31
-    n_commands = len(c.get("/jobs/demo").json()["commands"])
+    assert len(c.get("/jobs/demo").json()["commands"]) == n_commands  # web views never touch the provenance log
 
     line = {"type": "LineString", "coordinates": [[lon, lat], [lon + 0.0003, lat + 0.0002]]}
     prof = sse(c.post("/jobs/demo/profile", json={"line": line, "step": 1.0}).text)
     assert prof[-1][0] == "done", prof[-1]
     assert c.get("/jobs/demo/profile_svg").status_code == 200
-    # web views never touch the provenance log; the profile step does
+    # … and the profile step does
     assert len(c.get("/jobs/demo").json()["commands"]) > n_commands
     # inputs are never written to: the whole run and every read left the input as it was
     assert (site.read_bytes(), site.stat().st_mtime_ns) == pinned
@@ -232,3 +259,22 @@ def test_demo_kit_known_answers_over_the_api(tmp_path: Path) -> None:
     assert cf[-1][0] == "done", cf[-1]
     pad = cf[-1][1]["result"]["zones"][0]
     assert pad["below_m3"] - pad["above_m3"] == pytest.approx(truth["pad_net_cut_m3"], rel=0.03)
+
+
+def test_run_passes_force_to_ingest(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """`force` on POST /run reaches ingest: RunBody inherits it from IngestBody, and it was once dropped."""
+    from argus_survey import pipeline
+    from argus_survey.models import SurveyError
+
+    seen: list[bool] = []
+
+    def fake_ingest(job, inputs, **kw):  # type: ignore[no-untyped-def]
+        seen.append(kw["force"])
+        raise SurveyError("stop after ingest")
+
+    monkeypatch.setattr(pipeline, "ingest", fake_ingest)
+    c = client(roots, True)
+    for force in (True, False):
+        r = c.post("/jobs/j1/run", json={"inputs": ["site/a.laz"], "force": force})
+        assert r.status_code == 200 and "stop after ingest" in r.text
+    assert seen == [True, False]

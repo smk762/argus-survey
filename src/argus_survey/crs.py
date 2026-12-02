@@ -12,6 +12,7 @@ degrading, and the sidecar records the operation that was actually applied.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -36,19 +37,103 @@ _SUMMARY = re.compile(r"^(?P<id>[^,]+), (?P<name>.+?), (?P<acc>\d+(?:\.\d+)? m|u
 _GRIDS = re.compile(r"\+grids=(\S+)")
 
 
+# The only spellings of a CRS we pass on (see check_definition): an authority code, optionally compound
+# ("EPSG:7850+5711", "EPSG:7850+EPSG:5711"); an OGC URN; WKT; PROJJSON; a PROJ string.
+_AUTH_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_.-]+(\+([A-Za-z][A-Za-z0-9_]*:)?[A-Za-z0-9_.-]+)?")
+_URN = re.compile(r"urn:(x-)?ogc:def:[A-Za-z]+[:,][A-Za-z0-9:,._-]+", re.IGNORECASE)
+_WKT = re.compile(
+    r"(PROJCRS|PROJECTEDCRS|PROJCS|GEOGCRS|GEOGRAPHICCRS|GEOGCS|GEODCRS|GEODETICCRS|GEOCCS|COMPOUNDCRS|COMPD_CS"
+    r"|VERTCRS|VERTICALCRS|VERT_CS|BOUNDCRS|ENGCRS|ENGINEERINGCRS|LOCAL_CS|DERIVEDPROJCRS|COORDINATEMETADATA)\s*\[",
+    re.IGNORECASE,
+)
+_INIT_VALUE = re.compile(r"[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_.-]+")
+# PROJ opens a file (or, with networking on, a URL) for each of these. It drops the '+' (and ';'), and reads
+# "key = a , b" as "key=a,b", so the scan ignores both; it runs over every spelling, as WKT can carry a PROJ string.
+_FILE_PARAM = re.compile(
+    r"(?<![A-Za-z0-9_])(nadgrids|geoidgrids|xy_grids|z_grids|grids|file|model|init)\s*=\s*"
+    r"([^\s\"']*(?:\s*,\s*[^\s\"',]*)*)",
+    re.IGNORECASE,
+)
+# WKT1's EXTENSION["PROJ4_GRIDS", "a,b"] names grids too, without a key=value.
+_WKT_GRIDS = re.compile(r"PROJ4_GRIDS\"\s*,\s*\"([^\"]*)\"", re.IGNORECASE)
+# WKT2 names a transformation's grid in PARAMETERFILE["<name>","<file>"] (a BOUNDCRS's abridged transformation,
+# say); PROJ opens it as a path. GRIDFILE is checked the same way. PROJ's WKT reader also takes curly quotes.
+_WKT_PARAMETERFILE = re.compile(r"(?:PARAMETERFILE|GRIDFILE)\s*\[([^\]]*)\]", re.IGNORECASE)
+_WKT_QUOTED = re.compile(r"[\"“”]((?:\"\"|[^\"“”])*)[\"“”]")
+# A grid is a bare name PROJ resolves in its own data directory: no path, no URL ('@' marks it optional).
+_GRID_NAME = re.compile(r"@?[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+
+def _grids_ok(value: str) -> bool:
+    return all(_GRID_NAME.fullmatch(v.strip()) is not None and ".." not in v for v in value.split(","))
+
+
+def _file_params_ok(text: str) -> bool:
+    for key, value in _FILE_PARAM.findall(text):
+        names = [v.strip() for v in value.split(",")]
+        if key.lower() == "init":
+            if not all(_INIT_VALUE.fullmatch(v) for v in names):
+                return False
+        elif not _grids_ok(value):
+            return False
+    if not all(_grids_ok(value) for value in _WKT_GRIDS.findall(text)):
+        return False
+    for body in _WKT_PARAMETERFILE.findall(text):
+        quoted = _WKT_QUOTED.findall(body)
+        if len(quoted) < 2 or not _grids_ok(quoted[1]):
+            return False
+    return True
+
+
+def _projjson_files_ok(node: Any) -> bool:
+    """PROJJSON names a grid as a parameter with a string value; JSON escapes (``\\/``) hide it from a text scan."""
+    if isinstance(node, dict):
+        params = node.get("parameters")
+        if isinstance(params, list):
+            for p in params:
+                if isinstance(p, dict) and isinstance(p.get("value"), str) and not _grids_ok(p["value"]):
+                    return False
+        return all(_projjson_files_ok(v) for v in node.values())
+    if isinstance(node, list):
+        return all(_projjson_files_ok(v) for v in node)
+    if isinstance(node, str):
+        return _file_params_ok(node)
+    return True
+
+
 def check_definition(definition: str) -> str:
-    """Refuse a CRS definition that PROJ/GDAL tools would read as an option or a file, not a CRS.
+    """Refuse anything that is not spelled like a CRS, so a tool can't read it as an option, a file or a URL.
 
     Definitions reach ``projinfo``/``gdaltransform`` argv from users (CLI and API). A leading ``-``
-    would be parsed as an option (``--searchpaths``, ``-s``), and ``projinfo`` reads ``@path`` as
-    "load the definition from this file" — a local file read. Neither is a CRS: EPSG codes, WKT,
-    PROJJSON and ``+proj=`` strings never start with either.
+    would be parsed as an option (``--searchpaths``, ``-s``); ``projinfo`` reads ``@path`` as "load
+    the definition from this file"; and GDAL (``OSRSetFromUserInput``) opens anything it doesn't
+    recognise as a file and fetches ``http(s)://`` URLs — a local file read or an outbound request.
+    So this is an allowlist: an authority code, an OGC URN, WKT, PROJJSON or a PROJ string, and
+    nothing else. ``+init=`` may only name ``authority:code`` (PROJ reads ``+init=path:key`` as a file), and
+    ``nadgrids``/``geoidgrids``/``grids``/``xy_grids``/``z_grids``/``file``/``model`` (and WKT's ``PROJ4_GRIDS``
+    and ``PARAMETERFILE``, and a PROJJSON parameter's string value) only bare grid names (PROJ opens a path or
+    fetches a URL).
+
+    Returns the definition as checked (stripped); callers pass that, not their own copy, to the tool.
     """
-    if definition.lstrip().startswith(("-", "@")):
+    text = definition.strip()
+    ok = (
+        _AUTH_CODE.fullmatch(text) is not None
+        or _URN.fullmatch(text) is not None
+        or _WKT.match(text) is not None
+        or text.startswith("{")
+        or text.startswith(("+proj=", "+init="))
+    )
+    if not _file_params_ok(text):
+        ok = False
+    if ok and text.startswith("{"):
+        with contextlib.suppress(ValueError):  # not JSON after all: PROJ refuses it, and the text scan has run
+            ok = _projjson_files_ok(json.loads(text))
+    if not ok:
         raise SurveyError(
             f"{definition!r} is not a CRS definition; give an EPSG code (EPSG:7850+5711), WKT, PROJJSON or a PROJ string"
         )
-    return definition
+    return text
 
 
 class ParsedOperation(OperationCandidate):
@@ -105,16 +190,23 @@ def select_operation(
 ) -> TransformOp:
     """Pick the coordinate operation from *source* to *target* (any PROJ CRS definition).
 
-    *bbox_lonlat* (west, south, east, north) restricts candidates to those valid over the data.
+    *bbox_lonlat* (west, south, east, north) restricts candidates to those valid over the whole of the
+    data (``--spatial-test contains``): an operation whose area of use only overlaps the extent would
+    rank by its accuracy and then fail, or be wrong, for the points outside it. Without one (doctor),
+    any operation that applies somewhere in the CRSs' areas of use is a candidate.
     *prefer* is a case-insensitive substring of an operation name (e.g. ``"GDA94 to GDA2020 (2)"``)
     to pin a specific candidate; otherwise PROJ's ranking is used, skipping candidates whose grids
     are absent. Ballpark operations are never candidates.
     """
-    check_definition(source)
-    check_definition(target)
-    argv = ["projinfo", "-s", source, "-t", target, "--spatial-test", "intersects", "--hide-ballpark", "-o", "PROJ"]
+    source = check_definition(source)
+    target = check_definition(target)
+    argv = ["projinfo", "-s", source, "-t", target, "--hide-ballpark", "-o", "PROJ"]
     if bbox_lonlat is not None:
-        argv += ["--bbox", ",".join(f"{v:.6f}" for v in bbox_lonlat)]
+        argv += ["--spatial-test", "contains", "--bbox", ",".join(f"{v:.6f}" for v in bbox_lonlat)]
+    else:
+        # No extent to test: projinfo's default is `contains` against the CRSs' own areas of use, which drops
+        # every operation narrower than its CRS (NAD83(2011) → NAVD88 covers CONUS, not all of NAD83(2011)).
+        argv += ["--spatial-test", "intersects"]
     parsed = parse_projinfo_operations(run(argv, step=step, sink=sink).stdout)
     if not parsed:
         raise SurveyError(
@@ -134,9 +226,10 @@ def select_operation(
     ]
     usable = [i for i, c in enumerate(candidates) if not c.missing_grids]
     if prefer is not None:
-        matches = [i for i, c in enumerate(candidates) if prefer.lower() in c.name.lower()]
+        key = prefer.strip().lower()
+        matches = [i for i, c in enumerate(candidates) if key in c.name.lower()]
         # an operation named in full is the user's pin: never swap it for another match when its grids are absent
-        exact = [i for i in matches if candidates[i].name.lower() == prefer.strip().lower()]
+        exact = [i for i in matches if candidates[i].name.lower() == key]
         if exact:
             matches = exact
         if not matches:
@@ -287,7 +380,7 @@ def record_from_pdal_srs(srs: dict[str, Any]) -> CrsRecord | None:
 
 def describe(definition: str, *, sink: CommandSink | None = None, step: str = "crs", source: str = "user") -> CrsRecord:
     """Resolve any PROJ CRS definition (``EPSG:7850+5711``, WKT, PROJJSON) to a record."""
-    check_definition(definition)
+    definition = check_definition(definition)
     try:
         pj = run_json(["projinfo", "-o", "PROJJSON", "-q", definition], step=step, sink=sink)
     except SurveyError as exc:
@@ -299,7 +392,7 @@ def describe(definition: str, *, sink: CommandSink | None = None, step: str = "c
 
 def promote_3d(definition: str, *, sink: CommandSink | None = None, step: str = "crs") -> str:
     """A 2D CRS promoted to 3D (ellipsoidal height on its own datum), as single-line WKT2."""
-    check_definition(definition)
+    definition = check_definition(definition)
     out = run(["projinfo", "--3d", "-o", "WKT2_2019", "--single-line", "-q", definition], step=step, sink=sink)
     return out.stdout.strip()
 
@@ -385,7 +478,7 @@ def lonlat_bbox(
     An extent across the antimeridian comes back with west > east (the GeoJSON/STAC convention, and what
     ``projinfo --bbox`` expects), not as a near-global box.
     """
-    check_definition(definition)
+    definition = check_definition(definition)
     xs = (bounds.minx, (bounds.minx + bounds.maxx) / 2, bounds.maxx)
     ys = (bounds.miny, (bounds.miny + bounds.maxy) / 2, bounds.maxy)
     pts = "\n".join(f"{x!r} {y!r}" for x in xs for y in ys) + "\n"
@@ -397,7 +490,10 @@ def lonlat_bbox(
     for line in out.splitlines():
         parts = line.split()
         if len(parts) >= 2:
-            lon, lat = float(parts[0]), float(parts[1])
+            try:
+                lon, lat = float(parts[0]), float(parts[1])
+            except ValueError:  # a point outside the CRS's domain: gdaltransform prints words, not numbers
+                continue
             if math.isfinite(lon) and math.isfinite(lat):
                 lons.append(lon)
                 lats.append(lat)

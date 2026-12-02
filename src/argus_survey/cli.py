@@ -82,7 +82,7 @@ def doctor(
     no_digests: Annotated[bool, typer.Option("--no-digests", help="Skip re-hashing the datum grids")] = False,
 ) -> None:
     """Check PDAL/GDAL/PROJ: versions, drivers, datum grids, and the transformations surveyors rely on."""
-    from argus_survey.tools import doctor as run_doctor
+    from argus_survey.doctor import doctor as run_doctor
 
     report = run_doctor(verify_grid_digests=not no_digests)
     if as_json:
@@ -448,6 +448,7 @@ def run(
     preset: Annotated[str | None, typer.Option("--preset", help="Ground preset: stockpile")] = None,
     fill_voids: Annotated[int | None, typer.Option("--fill-voids", min=1, help="Fill DTM voids up to N cells")] = None,
     workers: WorkersOpt = None,
+    force: Annotated[bool, typer.Option("--force", help="Redo an ingested job (deletes its products)")] = False,
 ) -> None:
     """ingest → qa → ground → surfaces → contours → report, in one job."""
     from argus_survey.pipeline import run_all
@@ -469,6 +470,7 @@ def run(
             preset=preset,
             fill_voids=fill_voids,
             workers=workers,
+            force=force,
             echo=console.print,
         )
     except SurveyError as exc:

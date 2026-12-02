@@ -1,4 +1,4 @@
-"""The one subprocess runner, and the checks ``doctor`` runs on the toolchain.
+"""The one subprocess runner, and what it finds out about the toolchain (:mod:`argus_survey.doctor` judges it).
 
 Every PDAL, GDAL and PROJ call in the package goes through :func:`run`. It logs
 (structlog), times, captures stderr, hands a :class:`CommandRecord` to the
@@ -29,7 +29,7 @@ from typing import Any
 
 import structlog
 
-from argus_survey.models import CommandRecord, DoctorCheck, DoctorReport, SurveyError, ToolVersions, utcnow
+from argus_survey.models import CommandRecord, SurveyError, ToolVersions, utcnow
 
 log = structlog.get_logger(__name__)
 
@@ -98,6 +98,7 @@ OPTIONAL_GRIDS: tuple[str, ...] = (
 # sidecar's command log shows them as failures. Shell conventions: 124 = timed out (GNU timeout), 127 = not found.
 RC_TIMEOUT = 124
 RC_REFUSED = 125  # exited 0, but stderr carried a *fatal_stderr* pattern
+RC_NOT_RUN = 126  # found but could not be started (not executable, no working directory, …)
 RC_MISSING = 127
 
 
@@ -140,8 +141,8 @@ def run(
 
     *fatal_stderr*: substrings that make a zero exit a failure. PDAL, for one, logs per-point
     reprojection errors and still exits 0 — a silent datum failure we refuse to accept. Such a
-    refusal is recorded with ``returncode`` :data:`RC_REFUSED`; a timeout with :data:`RC_TIMEOUT`
-    and a missing executable with :data:`RC_MISSING`.
+    refusal is recorded with ``returncode`` :data:`RC_REFUSED`; a timeout with :data:`RC_TIMEOUT`,
+    a missing executable with :data:`RC_MISSING` and any other failure to start with :data:`RC_NOT_RUN`.
     """
     argv = [str(a) for a in argv]
     started_at = utcnow()
@@ -174,9 +175,23 @@ def run(
             cwd=cwd,
             check=False,
         )
-    except FileNotFoundError as exc:
-        record(RC_MISSING)
-        raise ToolMissing(f"{argv[0]} is not on PATH — run `argus-survey doctor`") from exc
+    except OSError as exc:
+        # FileNotFoundError is also what a missing *cwd* raises: don't send the operator to the toolchain for that
+        if isinstance(exc, FileNotFoundError) and (cwd is None or Path(cwd).is_dir()):
+            record(RC_MISSING)
+            raise ToolMissing(f"{argv[0]} is not on PATH — run `argus-survey doctor`") from exc
+        record(RC_NOT_RUN)
+        if cwd is not None and not Path(cwd).is_dir():
+            reason = f"the working directory {cwd} does not exist or is not a directory"
+        else:
+            reason = f"could not be started: {exc.strerror or exc}"
+        log.warning("tool.not_run", step=step, argv=argv, reason=reason)
+        raise ToolError(argv, RC_NOT_RUN, reason) from exc
+    except ValueError as exc:  # an argument the OS can't take (an embedded NUL): still a command on the record
+        record(RC_NOT_RUN)
+        reason = f"could not be started: {exc}"
+        log.warning("tool.not_run", step=step, argv=argv, reason=reason)
+        raise ToolError(argv, RC_NOT_RUN, reason) from exc
     except subprocess.TimeoutExpired as exc:
         record(RC_TIMEOUT)
         stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
@@ -320,10 +335,10 @@ def read_grid_manifest(path: Path) -> dict[str, str]:
     return rows
 
 
-# ── doctor ────────────────────────────────────────────────────────────────────
+# ── what the installed tools offer ───────────────────────────────────────────
 
 
-def _pdal_drivers() -> set[str]:
+def pdal_drivers() -> set[str]:
     out = _version_output(["pdal", "--drivers", "--showjson"], stdout_only=True)
     try:
         return {d["name"] for d in json.loads(out)}
@@ -331,7 +346,7 @@ def _pdal_drivers() -> set[str]:
         return set()
 
 
-def _gdal_drivers() -> set[str]:
+def gdal_drivers() -> set[str]:
     out = _version_output(["gdal", "--drivers"], stdout_only=True)
     try:
         return {d["short_name"] for d in json.loads(out)}
@@ -339,7 +354,7 @@ def _gdal_drivers() -> set[str]:
         return set()
 
 
-def _gdal_algorithm_ok(name: str) -> bool:
+def gdal_algorithm_ok(name: str) -> bool:
     if shutil.which("gdal") is None:
         return False
     try:
@@ -349,75 +364,3 @@ def _gdal_algorithm_ok(name: str) -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
     return proc.returncode == 0
-
-
-def _missing_check(name: str, wanted: Sequence[str], have: set[str], required: bool = True) -> DoctorCheck:
-    missing = [w for w in wanted if w not in have]
-    detail = f"missing: {', '.join(missing)}" if missing else f"{len(wanted)} present"
-    return DoctorCheck(name=name, ok=not missing, detail=detail, required=required)
-
-
-# Transformations a surveyor in the target regions will run; each must resolve to a
-# non-ballpark operation whose grids are on disk. (source, target, expected grid, required)
-DOCTOR_OPERATIONS: tuple[tuple[str, str, str, bool], ...] = (
-    ("EPSG:7843", "EPSG:7850+5711", "au_ga_AUSGeoid2020_20180201.tif", True),  # GDA2020 ellipsoidal -> MGA50 + AHD
-    ("EPSG:4939", "EPSG:28350+5711", "au_ga_AUSGeoid09_V1.01.tif", True),  # GDA94 ellipsoidal -> MGA94 z50 + AHD
-    ("EPSG:6319", "EPSG:6318+5703", "us_noaa_g2018u0.tif", False),  # NAD83(2011) ellipsoidal -> + NAVD88
-)
-
-
-def doctor(*, verify_grid_digests: bool = True) -> DoctorReport:
-    """Check the toolchain: executables, versions, PDAL/GDAL drivers and algorithms, datum grids, key operations."""
-    from argus_survey.crs import select_operation  # crs imports tools
-
-    report = DoctorReport(versions=versions())
-    checks = report.checks
-
-    for exe in REQUIRED_EXECUTABLES:
-        path = shutil.which(exe)
-        checks.append(DoctorCheck(name=f"exe:{exe}", ok=path is not None, detail=path or "not on PATH"))
-    for tool, value in report.versions.model_dump().items():
-        checks.append(DoctorCheck(name=f"version:{tool}", ok=value is not None, detail=value or "unknown"))
-
-    checks.append(_missing_check("pdal:drivers", REQUIRED_PDAL_DRIVERS, _pdal_drivers()))
-    checks.append(_missing_check("gdal:drivers", REQUIRED_GDAL_DRIVERS, _gdal_drivers()))
-    algs = {a for a in REQUIRED_GDAL_ALGORITHMS if _gdal_algorithm_ok(a)}
-    checks.append(_missing_check("gdal:algorithms", REQUIRED_GDAL_ALGORITHMS, algs))
-
-    network = os.environ.get("PROJ_NETWORK", "").upper()
-    checks.append(
-        DoctorCheck(
-            name="proj:network",
-            ok=network in {"", "OFF"},
-            detail="off (forced off for every child process)" if network in {"", "OFF"} else f"PROJ_NETWORK={network}",
-            required=False,
-        )
-    )
-
-    manifest: dict[str, str] = {}
-    for root in proj_search_paths():
-        if (root / GRID_MANIFEST).is_file():
-            manifest = read_grid_manifest(root / GRID_MANIFEST)
-            break
-    for grid, required in [(g, True) for g in REQUIRED_GRIDS] + [(g, False) for g in OPTIONAL_GRIDS]:
-        path = find_grid(grid)
-        if path is None:
-            checks.append(DoctorCheck(name=f"grid:{grid}", ok=False, detail="not found", required=required))
-            continue
-        detail, ok = str(path), True
-        if verify_grid_digests and grid in manifest:
-            ok = sha256_file(path) == manifest[grid]
-            detail += " (sha256 ok)" if ok else " (SHA256 MISMATCH)"
-        checks.append(DoctorCheck(name=f"grid:{grid}", ok=ok, detail=detail, required=required))
-
-    for source, target, grid, required in DOCTOR_OPERATIONS:
-        name = f"op:{source}->{target}"
-        try:
-            op = select_operation(source, target)
-        except SurveyError as exc:
-            checks.append(DoctorCheck(name=name, ok=False, detail=str(exc), required=required))
-            continue
-        ok = grid in op.grids
-        detail = f"{op.name} ({op.accuracy_m} m)" if ok else f"{op.name} does not use {grid}"
-        checks.append(DoctorCheck(name=name, ok=ok, detail=detail, required=required))
-    return report
