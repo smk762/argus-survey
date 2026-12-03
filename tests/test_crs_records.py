@@ -261,6 +261,19 @@ def test_a_gridfile_names_only_a_bare_grid() -> None:
     assert crs.check_definition(ok) == ok
 
 
+def test_projjson_python_cannot_walk_is_refused() -> None:
+    """Text starting '{' that json.loads rejects is refused, not passed on with only the text scan behind it."""
+    escaped = '"\\u002fetc\\u002fshadow"'  # a path the text scan can't see
+    padded = (
+        '{"type":"BoundCRS","pad":' + "9" * 5000 + ',"transformation":{"parameters":'
+        '[{"name":"Latitude and longitude difference file","value":' + escaped + "}]}}"
+    )
+    deep = '{"a":' * 100_000 + "1" + "}" * 100_000
+    for bad in (padded, deep, "{not json"):
+        with pytest.raises(SurveyError, match="not a CRS definition"):
+            crs.check_definition(bad)
+
+
 def test_tools_get_the_definition_that_was_checked(monkeypatch: pytest.MonkeyPatch) -> None:
     """check_definition validates the stripped text, so that is what reaches the argv, not the caller's copy."""
     assert crs.check_definition(" EPSG:7850\n") == "EPSG:7850"

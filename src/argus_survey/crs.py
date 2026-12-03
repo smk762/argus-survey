@@ -12,7 +12,6 @@ degrading, and the sidecar records the operation that was actually applied.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import math
 import re
@@ -127,8 +126,13 @@ def check_definition(definition: str) -> str:
     if not _file_params_ok(text):
         ok = False
     if ok and text.startswith("{"):
-        with contextlib.suppress(ValueError):  # not JSON after all: PROJ refuses it, and the text scan has run
+        # Fail closed: PROJ's JSON parser accepts text Python's refuses (an integer over 4300 digits, say), and a
+        # JSON escape (\u002f) hides a path from the text scan, so what we can't walk we don't pass on. Deep
+        # nesting raises RecursionError, in json.loads or the walk; that is a refusal too, not a 500.
+        try:
             ok = _projjson_files_ok(json.loads(text))
+        except (ValueError, RecursionError):
+            ok = False
     if not ok:
         raise SurveyError(
             f"{definition!r} is not a CRS definition; give an EPSG code (EPSG:7850+5711), WKT, PROJJSON or a PROJ string"
