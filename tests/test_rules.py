@@ -1,4 +1,4 @@
-"""Repo-level must-nevers from CLAUDE.md that no behaviour test can see: what is committed, locked and written."""
+"""Repo-level must-nevers from INVARIANTS.md that no behaviour test can see: what is committed, locked and written."""
 
 from __future__ import annotations
 
@@ -104,9 +104,8 @@ def test_no_banned_pdal_stages() -> None:
 
 
 def test_must_never_table_names_real_tests() -> None:
-    """Every test CLAUDE.md's "Must never happen" table cites exists, so a rename can't leave a rule unchecked."""
-    text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    table = text[text.index("## Must never happen") : text.index("\n## ", text.index("## Must never happen") + 1)]
+    """Every test INVARIANTS.md's table cites exists, so a rename can't leave a rule unchecked."""
+    table = (ROOT / "INVARIANTS.md").read_text(encoding="utf-8")
     cited, missing = 0, []
     for row in table.splitlines():
         if not row.startswith("| ") or row.startswith("| Never"):
@@ -118,4 +117,4 @@ def test_must_never_table_names_real_tests() -> None:
             cited += 1
             if not path.is_file() or (name != "*" and not re.search(rf"^def {name}\(", path.read_text(), re.M)):
                 missing.append(f"{module}::{name}")
-    assert cited > 20 and not missing, f"CLAUDE.md cites tests that don't exist: {missing}"
+    assert cited > 20 and not missing, f"INVARIANTS.md cites tests that don't exist: {missing}"

@@ -19,6 +19,9 @@ Every surface gets a void mask (1 = void, 0 = data, 255 = outside the coverage
 boundary) and a void % *of the covered area*, before and after any fill.
 ``--fill-voids N`` runs ``gdal raster fill-nodata`` (max N cells) and re-masks to
 the coverage, so filling never extrapolates past the data.
+
+``writers.gdal``'s default radius mode spreads each point into neighbouring cells (radius
+res·√2): right for IDW, wrong for max or count, so every max/count writer uses ``binmode``.
 """
 
 from __future__ import annotations
