@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **argus-cortex 0.18 → 0.19**, pinned `>=0.19,<0.20` (base dependency and the `server` extra). The local
+  `models.utcnow()` is gone: jobs, tools, the report and `JobSidecar`'s timestamps use argus-cortex's `utc_now()`,
+  the same aware-UTC `datetime`, so `job.json` and the wire schema are unchanged (#87).
+
 ## [0.3.0] - 2026-12-02
 
 ### Changed

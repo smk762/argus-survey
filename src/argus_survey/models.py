@@ -10,9 +10,10 @@ change to these models.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 
+from argus_cortex import utc_now
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 SURVEY_VERSION = 1
@@ -31,10 +32,6 @@ class SurveyError(Exception):
 
     The CLI prints the message and exits non-zero; the API maps it to 4xx.
     """
-
-
-def utcnow() -> datetime:
-    return datetime.now(UTC)
 
 
 class _Model(BaseModel):
@@ -263,8 +260,8 @@ class JobSidecar(_Model):
 
     schema_version: int = SURVEY_VERSION
     job_id: str
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
     package_version: str
     tools: ToolVersions = Field(default_factory=ToolVersions)
     crs: CrsRecord | None = None

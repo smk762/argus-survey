@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import structlog
+from argus_cortex import utc_now
 from argus_cortex.fs import PathRefused, safe_name
 from pydantic import ValidationError
 
@@ -37,7 +38,6 @@ from argus_survey.models import (
     StepEvent,
     SurveyError,
     WarningEvent,
-    utcnow,
 )
 from argus_survey.tools import sha256_file, versions
 
@@ -145,7 +145,7 @@ class Job:
     # ── persistence ──
     def save(self) -> None:
         with self._lock:
-            self.sidecar.updated_at = utcnow()
+            self.sidecar.updated_at = utc_now()
             save_sidecar(self.dir, self.sidecar)
 
     def sink(self, record: CommandRecord) -> None:

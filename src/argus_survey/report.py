@@ -16,9 +16,11 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from argus_cortex import utc_now
+
 from argus_survey import __version__
 from argus_survey.jobs import Job
-from argus_survey.models import ChangeReport, CommandRecord, JobSidecar, SurveyError, VolumeReport, utcnow
+from argus_survey.models import ChangeReport, CommandRecord, JobSidecar, SurveyError, VolumeReport
 from argus_survey.tools import run
 
 STEP = "report"
@@ -177,7 +179,7 @@ def section_summary(job: Job) -> str:
     s = job.sidecar
     out = [
         f"<h1>Survey report — {e(s.job_id)}</h1>",
-        f'<p class="sub">Generated {e(utcnow().strftime("%Y-%m-%d %H:%M UTC"))} by argus-survey {e(__version__)} · '
+        f'<p class="sub">Generated {e(utc_now().strftime("%Y-%m-%d %H:%M UTC"))} by argus-survey {e(__version__)} · '
         f"PDAL {e(s.tools.pdal)} · GDAL {e(s.tools.gdal)} · PROJ {e(s.tools.proj)}</p>",
     ]
     if s.crs and s.crs.vertical_assumed:
