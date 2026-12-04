@@ -28,8 +28,9 @@ from pathlib import Path
 from typing import Any
 
 import structlog
+from argus_cortex import utc_now
 
-from argus_survey.models import CommandRecord, SurveyError, ToolVersions, utcnow
+from argus_survey.models import CommandRecord, SurveyError, ToolVersions
 
 log = structlog.get_logger(__name__)
 
@@ -145,7 +146,7 @@ def run(
     a missing executable with :data:`RC_MISSING` and any other failure to start with :data:`RC_NOT_RUN`.
     """
     argv = [str(a) for a in argv]
-    started_at = utcnow()
+    started_at = utc_now()
     t0 = time.perf_counter()
 
     def record(returncode: int) -> CommandRecord:
