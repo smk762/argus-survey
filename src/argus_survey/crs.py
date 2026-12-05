@@ -8,6 +8,13 @@ takes the first whose grids are all on disk (or the one the user named), and
 returns its PROJ pipeline string. PDAL then runs exactly that string via
 ``filters.projpipeline``: if a grid disappears, the job fails instead of
 degrading, and the sidecar records the operation that was actually applied.
+
+The on-disk grid check is ours on purpose: ``projinfo --grid-check discard_missing`` was
+tried and does not reliably drop such candidates. A ``@grid`` (optional) marker is treated
+as required. Some pairs have several valid operations: for GDA94 → GDA2020 PROJ ranks the
+7-parameter Helmert first, while legacy WA cadastral/control-derived data often warrants the
+ICSM conformal + distortion grid. All candidates are recorded and the user can pin one
+(``--operation "GDA94 to GDA2020 (2)"``).
 """
 
 from __future__ import annotations

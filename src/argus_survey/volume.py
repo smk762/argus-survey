@@ -71,7 +71,8 @@ def difference_volumes(
 
     The output's nodata is NaN, which no band ever produces: ``isnodata()`` in ``gdal raster calc``
     only works when the output declares a nodata value (with ``--nodata none`` it is always false —
-    voids would silently count as zero volume).
+    voids would silently count as zero volume). With an output nodata, nodata *inputs* arrive as NaN
+    in arithmetic, so every expression guards with ``isnodata(...) ? … : …`` first.
     """
     void = "isnodata(U) || isnodata(L)"
     d = "(U - L)"

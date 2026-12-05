@@ -3,6 +3,7 @@
 # packaged by Debian/Ubuntu, so conda-forge is the source (never pip).
 # This file is the human-edited spec; `make geo-lock` resolves it into
 # env/geo-linux-64.lock (explicit URLs + md5), which the image and CI install.
+# The lock carries an x86-64-v3 (AVX2) microarch marker: very old CPUs can't run the image.
 name: argus-survey-geo
 channels:
   - conda-forge

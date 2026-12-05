@@ -67,7 +67,9 @@ a { color: var(--accent); }
 }
 </style>
 <!-- MapLibre 5's UMD build embeds its worker and starts it from a blob, so it works from a CDN; 6.x is ESM-only
-     and its separate worker module can't be started cross-origin. -->
+     and its separate worker module can't be started cross-origin (GeoJSON sources silently never render; a
+     blob-import wrapper didn't help). After any library bump, check the viewer in headless Chrome
+     (zenika/alpine-chrome, flag use-angle=swiftshader; ?points=1 auto-loads the cloud). -->
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
 <script type="importmap">
 { "imports": {
