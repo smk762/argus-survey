@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+
+- CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
+
+### Changed
 - **argus-cortex 0.18 → 0.19**, pinned `>=0.19,<0.20` (base dependency and the `server` extra). The local
   `models.utcnow()` is gone: jobs, tools, the report and `JobSidecar`'s timestamps use argus-cortex's `utc_now()`,
   the same aware-UTC `datetime`, so `job.json` and the wire schema are unchanged (#87).
