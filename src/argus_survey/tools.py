@@ -165,13 +165,17 @@ def run(
         log.info("tool.run", step=step, tool=rec.tool, seconds=seconds, returncode=returncode)
         return rec
 
+    child = child_env(env)  # outside the try: its errors are ours, not a command that couldn't start
     try:
+        # errors="replace": a tool that ran and printed bytes that aren't UTF-8 (a latin-1 path in metadata)
+        # still ran; strict decoding would raise UnicodeDecodeError, a ValueError, and misrecord it as RC_NOT_RUN
         proc = subprocess.run(
             argv,
             input=stdin,
             capture_output=True,
             text=True,
-            env=child_env(env),
+            errors="replace",
+            env=child,
             timeout=timeout,
             cwd=cwd,
             check=False,
