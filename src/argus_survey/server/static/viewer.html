@@ -135,6 +135,7 @@ const RASTERS = [["hillshade", "Hillshade"], ["dtm", "DTM"], ["dsm", "DSM"], ["c
 const VECTORS = [["contours_geojson", "Contours"], ["boundary", "Coverage"], ["gaps", "Gaps"]];
 let health = { read_only: true };
 let job = null;
+let openGen = 0;  // bumped by each openJob(): an older call that wakes from an await sees it is stale and stops
 
 const map = new maplibregl.Map({
   container: "map",
@@ -152,8 +153,9 @@ function clearJobLayers() {
   for (const s of Object.keys(map.getStyle().sources)) map.removeSource(s);
 }
 
-async function addRaster(kind, visible) {
-  const meta = await (await api(`/jobs/${job.job_id}/web/${kind}`)).json();
+async function addRaster(j, gen, kind, visible) {
+  const meta = await (await api(`/jobs/${j.job_id}/web/${kind}`)).json();
+  if (gen !== openGen) return null;
   map.addSource(kind, { type: "image", url: API + meta.url, coordinates: meta.coordinates });
   map.addLayer({ id: kind, type: "raster", source: kind,
     paint: { "raster-opacity": kind === "hillshade" ? 1 : 0.75, "raster-fade-duration": 0 },
@@ -161,8 +163,9 @@ async function addRaster(kind, visible) {
   return meta.coordinates;
 }
 
-async function addVector(kind, visible) {
-  const data = await (await api(`/jobs/${job.job_id}/web/${kind}`)).json();
+async function addVector(j, gen, kind, visible) {
+  const data = await (await api(`/jobs/${j.job_id}/web/${kind}`)).json();
+  if (gen !== openGen) return;
   map.addSource(kind, { type: "geojson", data });
   const vis = { visibility: visible ? "visible" : "none" };
   if (kind === "contours_geojson") {
@@ -216,19 +219,24 @@ function infoPanel(s) {
 }
 
 async function openJob(id) {
+  const gen = ++openGen;
   await mapReady;
-  job = await (await api(`/jobs/${id}`)).json();
+  const j = await (await api(`/jobs/${id}`)).json();
+  if (gen !== openGen) return;  // the user picked another job meanwhile: never mix two jobs' layers
+  job = j;
   history.replaceState(null, "", `?${new URLSearchParams({ ...Object.fromEntries(params), job: id })}`);
   clearJobLayers(); disposePoints(); $("profile").innerHTML = "";
   infoPanel(job);
   const available = [];
   let corners = null;
   for (const [kind] of RASTERS) if (job.products[kind]) {
-    try { const c = await addRaster(kind, kind === "hillshade"); corners = corners || c; available.push(kind); }
+    try { const c = await addRaster(j, gen, kind, kind === "hillshade"); corners = corners || c; available.push(kind); }
     catch (e) { log(`${kind}: ${e.message}`); }
+    if (gen !== openGen) return;
   }
   for (const [kind] of VECTORS) if (job.products[kind]) {
-    try { await addVector(kind, kind !== "gaps"); available.push(kind); } catch (e) { log(`${kind}: ${e.message}`); }
+    try { await addVector(j, gen, kind, kind !== "gaps"); available.push(kind); } catch (e) { log(`${kind}: ${e.message}`); }
+    if (gen !== openGen) return;
   }
   layerToggles(available);
   if (corners) {
@@ -263,15 +271,16 @@ map.on("dblclick", async () => {
   const line = drawing; drawing = null;
   map.getCanvas().style.cursor = ""; map.doubleClickZoom.enable();
   if (line.length < 2) return log("profile: need at least two points");
-  const r = await fetch(`${API}/jobs/${job.job_id}/profile`, { method: "POST", headers: { "Content-Type": "application/json" },
+  const id = job.job_id;  // the job the line was drawn on, even if another is opened while this runs
+  const r = await fetch(`${API}/jobs/${id}/profile`, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ line: { type: "LineString", coordinates: line }, step: 0.5 }) });
   if (!r.ok) return log(`profile: ${r.status} ${(await r.json()).detail}`);
   for await (const [event, data] of sse(r)) {
     if (event === "command") log(`  #${data.index} ${data.step} · ${data.tool} ${data.seconds}s`);
     if (event === "error") log(`profile failed: ${data.message}`);
-    if (event === "done") {
-      $("profile").innerHTML = `<img alt="Profile along the drawn line" src="${API}/jobs/${job.job_id}/profile_svg?t=${Date.now()}">`
-        + `<p style="padding:0 12px"><a href="${API}/jobs/${job.job_id}/profile">profile.csv</a></p>`;
+    if (event === "done" && job.job_id === id) {
+      $("profile").innerHTML = `<img alt="Profile along the drawn line" src="${API}/jobs/${id}/profile_svg?t=${Date.now()}">`
+        + `<p style="padding:0 12px"><a href="${API}/jobs/${id}/profile">profile.csv</a></p>`;
     }
   }
 });
@@ -298,11 +307,16 @@ const CLASS_RGB = { 1: [0.62, 0.62, 0.62], 2: [0.66, 0.47, 0.25], 3: [0.55, 0.78
                     5: [0.13, 0.45, 0.2], 6: [0.85, 0.3, 0.25], 7: [1, 0, 1], 9: [0.2, 0.45, 0.85] };
 let three = null;
 let lazPerf = null;
+let loadGen = 0;  // bumped by each Load and by disposePoints(): a load that wakes to a newer one stops
 
 function disposePoints() {
+  loadGen++;
   if (!three) return;
-  three.renderer.setAnimationLoop(null);
-  three.renderer.dispose(); three.renderer.domElement.remove();
+  const { renderer, observer, controls, geom, material } = three;
+  observer.disconnect(); controls.dispose();
+  renderer.setAnimationLoop(null);
+  geom.dispose(); material.dispose();
+  renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();  // browsers cap live contexts (~16)
   three = null;
   $("ptsmsg").style.display = "";
   $("ptsmsg").textContent = "Streams the job's COPC over HTTP range requests.";
@@ -314,8 +328,29 @@ function ramp(t) {  // viridis-ish
   return stops[i].map((v, k) => v + (stops[i + 1][k] - v) * f);
 }
 
+// Walk the COPC hierarchy breadth-first: a big file keeps deeper nodes in sub-pages that the root page only
+// points to. Load a page only while the coarser levels have left room in the budget; the rest are skipped.
+async function loadHierarchy(url, copc, stale) {
+  const depth = (k) => Number(k.split("-")[0]);
+  const nodes = {};
+  let pending = [["0-0-0-0", copc.info.rootHierarchyPage]], skipped = 0;
+  while (pending.length) {
+    pending.sort((a, b) => depth(a[0]) - depth(b[0]));
+    const [key, page] = pending.shift();
+    let coarser = 0;
+    for (const k in nodes) if (nodes[k] && depth(k) < depth(key)) coarser += nodes[k].pointCount;
+    if (coarser >= POINT_BUDGET) { skipped += 1 + pending.length; break; }
+    const sub = await Copc.loadHierarchyPage(url, page);
+    if (stale()) return null;
+    Object.assign(nodes, sub.nodes);
+    pending.push(...Object.entries(sub.pages || {}));
+  }
+  return { nodes, skipped };
+}
+
 $("loadpts").addEventListener("click", async () => {
   disposePoints();
+  const gen = loadGen, stale = () => gen !== loadGen;
   const kind = job.products.classified ? "classified" : "copc";
   const url = `${API}/jobs/${job.job_id}/${kind}`;
   const msg = $("ptsmsg");
@@ -323,7 +358,10 @@ $("loadpts").addEventListener("click", async () => {
     msg.textContent = "Reading COPC header…";
     lazPerf = lazPerf || await createLazPerf({ locateFile: () => "https://cdn.jsdelivr.net/npm/laz-perf@0.0.7/lib/web/laz-perf.wasm" });
     const copc = await Copc.create(url);
-    const { nodes } = await Copc.loadHierarchyPage(url, copc.info.rootHierarchyPage);
+    if (stale()) return;
+    const hierarchy = await loadHierarchy(url, copc, stale);
+    if (!hierarchy) return;
+    const { nodes, skipped } = hierarchy;
     const keys = Object.keys(nodes).filter((k) => nodes[k] && nodes[k].pointCount > 0)
       .sort((a, b) => Number(a.split("-")[0]) - Number(b.split("-")[0]));
     const chosen = []; let total = 0;
@@ -335,6 +373,7 @@ $("loadpts").addEventListener("click", async () => {
     for (const [i, k] of chosen.entries()) {
       msg.textContent = `Loading node ${i + 1}/${chosen.length} · ${n.toLocaleString()} points`;
       const view = await Copc.loadPointDataView(url, copc, nodes[k], { lazPerf, include: ["X", "Y", "Z", "Classification", "Intensity"] });
+      if (stale()) return;
       const gx = view.getter("X"), gy = view.getter("Y"), gz = view.getter("Z"), gc = view.getter("Classification"), gi = view.getter("Intensity");
       for (let p = 0; p < view.pointCount; p++, n++) {
         pos[3 * n] = gx(p) - cx; pos[3 * n + 1] = gz(p) - cz; pos[3 * n + 2] = -(gy(p) - cy);
@@ -360,12 +399,18 @@ $("loadpts").addEventListener("click", async () => {
     controls.target.set(0, (maxz - minz) / 3, 0);
     const material = new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: true });
     scene.add(new THREE.Points(geom, material));
-    three = { renderer, scene, camera, controls, geom, raw, n, zr: [minz, maxz] };
+    const observer = new ResizeObserver(() => { if (three?.renderer !== renderer) return;
+      renderer.setSize(el.clientWidth, el.clientHeight);
+      camera.aspect = el.clientWidth / el.clientHeight; camera.updateProjectionMatrix(); });
+    observer.observe(el);
+    three = { renderer, observer, scene, camera, controls, geom, material, raw, n, zr: [minz, maxz] };
     paint();
     renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
-    new ResizeObserver(() => { if (!three) return; renderer.setSize(el.clientWidth, el.clientHeight);
-      camera.aspect = el.clientWidth / el.clientHeight; camera.updateProjectionMatrix(); }).observe(el);
-    log(`points: ${n.toLocaleString()} of ${copc.header.pointCount.toLocaleString()} (${chosen.length} COPC nodes, coarse levels first)`);
+    const partial = n < copc.header.pointCount
+      ? ` — partial: the ${POINT_BUDGET.toLocaleString()}-point budget stops here`
+        + (skipped ? `; ${skipped} deeper hierarchy page(s) not read` : "")
+      : "";
+    log(`points: ${n.toLocaleString()} of ${copc.header.pointCount.toLocaleString()} (${chosen.length} COPC nodes, coarse levels first)${partial}`);
   } catch (e) {
     msg.style.display = ""; msg.textContent = `Could not stream points: ${e.message}`; log(`points: ${e.stack || e}`);
   }
