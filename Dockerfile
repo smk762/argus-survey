@@ -94,5 +94,10 @@ RUN extras="$(echo "${EXTRAS}" | tr ',' '\n' | sed 's/^/--extra /')" \
 ENV SURVEY_DATA_DIR=/data/in \
     SURVEY_JOBS_DIR=/data/jobs
 
+# Run as uid 1000 (the suite convention), never root. compose.yaml overrides it with ${UID}:${GID} so files in
+# the mounts are yours; a bare `docker run` with no mounts still finds a writable job dir.
+RUN mkdir -p /data/in /data/jobs && chown 1000:1000 /data/jobs
+USER 1000:1000
+
 EXPOSE 8107
 CMD ["argus-survey", "serve", "--host", "0.0.0.0", "--port", "8107"]

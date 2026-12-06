@@ -118,3 +118,42 @@ def test_must_never_table_names_real_tests() -> None:
             if not path.is_file() or (name != "*" and not re.search(rf"^def {name}\(", path.read_text(), re.M)):
                 missing.append(f"{module}::{name}")
     assert cited > 20 and not missing, f"INVARIANTS.md cites tests that don't exist: {missing}"
+
+
+def final_user(dockerfile: str) -> str | None:
+    """The user of the image's last stage: its last USER instruction, or None (root) when it has none."""
+    text = re.sub(r"\\[ \t]*\n", " ", dockerfile)
+    user = None
+    for line in text.splitlines():
+        words = line.split()
+        if not words:
+            continue
+        if words[0].upper() == "FROM":
+            user = None  # each stage starts as root
+        elif words[0].upper() == "USER" and len(words) > 1:
+            user = words[1]
+    return user
+
+
+def is_root(user: str | None) -> bool:
+    return user is None or user.split(":")[0] in {"root", "0"}
+
+
+def test_the_image_does_not_run_as_root() -> None:
+    user = final_user((ROOT / "Dockerfile").read_text(encoding="utf-8"))
+    assert not is_root(user), f"the runtime stage's last USER is {user or 'unset (root)'}"
+
+
+@pytest.mark.parametrize(
+    ("dockerfile", "root"),
+    [
+        ("FROM a\nCMD x\n", True),
+        ("FROM a\nUSER 1000\nFROM b\nCMD x\n", True),  # a USER in an earlier stage doesn't carry over
+        ("FROM a\nUSER 1000:1000\nUSER root\n", True),
+        ("FROM a\nUSER 0:0\n", True),
+        ("FROM a\nUSER 1000:1000\nCMD x\n", False),
+        ("FROM a\nUSER app\n", False),
+    ],
+)
+def test_the_user_guard_reads_stages(dockerfile: str, root: bool) -> None:
+    assert is_root(final_user(dockerfile)) is root
