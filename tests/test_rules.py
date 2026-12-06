@@ -157,3 +157,62 @@ def test_the_image_does_not_run_as_root() -> None:
 )
 def test_the_user_guard_reads_stages(dockerfile: str, root: bool) -> None:
     assert is_root(final_user(dockerfile)) is root
+
+
+# A `uses:` that is a remote action or reusable workflow (not `./local`), and the ref after its `@`.
+USES = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#./][^\s#@]*)@(\S+)", re.M)
+
+
+def unpinned_actions(workflow: str) -> list[str]:
+    return [f"{action}@{ref}" for action, ref in USES.findall(workflow) if not re.fullmatch(r"[0-9a-f]{40}", ref)]
+
+
+def test_workflow_actions_are_pinned_to_commit_shas() -> None:
+    """A tag or branch can be repointed by the action's owner; a full commit SHA can't (dependabot keeps it current)."""
+    unpinned = {
+        p.name: bad
+        for p in sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+        if (bad := unpinned_actions(p.read_text()))
+    }
+    assert not unpinned, f"actions not pinned to a 40-character commit SHA: {unpinned}"
+
+
+def test_the_pin_guard_sees_tags_and_branches() -> None:
+    sha = "11d5960a326750d5838078e36cf38b85af677262"
+    wf = f"""
+      - uses: actions/checkout@v4
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        uses: org/repo/.github/workflows/x.yml@main
+      - uses: actions/checkout@{sha} # v4.4.0
+      - uses: ./.github/actions/local
+    """
+    assert unpinned_actions(wf) == [
+        "actions/checkout@v4",
+        "pypa/gh-action-pypi-publish@release/v1",
+        "org/repo/.github/workflows/x.yml@main",
+    ]
+
+
+def test_dependabot_waits_a_week_for_new_releases() -> None:
+    """A cooldown on every ecosystem: a freshly published (possibly hijacked) release isn't proposed straight away."""
+    text = (ROOT / ".github" / "dependabot.yml").read_text()
+    entries = re.split(r"^\s*-\s*package-ecosystem:", text, flags=re.M)[1:]
+    assert entries, "no package-ecosystem entries in dependabot.yml"
+    for entry in entries:
+        days = re.search(r"^\s+cooldown:\s*\n\s+default-days:\s*(\d+)", entry, re.M)
+        assert days and int(days.group(1)) >= 7, f"dependabot entry without a cooldown of 7+ days: {entry.split()[0]}"
+
+
+# A <link href> or <script src> tag that loads from another origin.
+EXTERNAL_TAG = re.compile(r"<(?:link|script)\b[^>]*\b(?:href|src)=\"https?://[^>]*>", re.S)
+
+
+def test_viewer_cdn_tags_carry_subresource_integrity() -> None:
+    """The viewer's CDN stylesheet and scripts are hash-pinned: a tampered CDN file is refused by the browser."""
+    html = (ROOT / "src" / "argus_survey" / "server" / "static" / "viewer.html").read_text()
+    tags = EXTERNAL_TAG.findall(html)
+    assert tags, "found no CDN tags in viewer.html; did the pattern break?"
+    bad = [
+        t for t in tags if not re.search(r'\bintegrity="sha(?:384|512)-[A-Za-z0-9+/=]+"', t) or "crossorigin=" not in t
+    ]
+    assert not bad, f"CDN tags without integrity + crossorigin: {bad}"
