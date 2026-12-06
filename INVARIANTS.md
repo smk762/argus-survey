@@ -28,5 +28,6 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | A stale `docs/cli.md`, or a lost heading that argus-sightline links to | `test_docs::test_cli_reference_is_current`, `::test_linked_headings_exist`; CI `docs-check` |
 | A stale `schema/survey-wire.schema.json` | `test_wire::test_committed_schema_is_current` |
 | A tracked file left out of the Docker build context, or an image that doesn't report its tag | `test_dockerignore::*`; `release.yml` "The pushed image reports the tag at /health" |
+| An image whose runtime stage runs as root (no non-root last `USER`) | `test_rules::test_the_image_does_not_run_as_root`, `::test_the_user_guard_reads_stages` |
 | A release tag without its `## [X.Y.Z]` CHANGELOG section | `release.yml` build job, before anything publishes |
 | Work on `main` that `dev` lacks, or a PR into `main` other than the release PR from `dev` | CI `branches` job |
