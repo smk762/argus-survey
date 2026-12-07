@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -261,6 +262,24 @@ def test_a_gridfile_names_only_a_bare_grid() -> None:
     assert crs.check_definition(ok) == ok
 
 
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "degree",
+        "unity",
+        {"type": "AngularUnit", "name": "radian", "conversion_factor": 1},
+        {"type": "ScaleUnit", "name": "unity", "conversion_factor": 1},
+    ],
+)
+def test_a_unit_that_is_not_a_length_has_no_metre_factor(unit: object) -> None:
+    """unit_factor is metres per unit: an angle or scale unit (factor 1 to its own SI base) must not pass as metres."""
+    name, factor = crs._unit({"unit": unit})
+    assert math.isnan(factor), name
+    ref = CrsRef(name="x", kind="ProjectedCRS", units=name, unit_factor=factor)
+    with pytest.raises(SurveyError, match="metres"):
+        crs.require_metric(CrsRecord(name="x", definition="x", horizontal=ref), "the input CRS")
+
+
 def test_projjson_python_cannot_walk_is_refused() -> None:
     """Text starting '{' that json.loads rejects is refused, not passed on with only the text scan behind it."""
     escaped = '"\\u002fetc\\u002fshadow"'  # a path the text scan can't see
@@ -269,9 +288,24 @@ def test_projjson_python_cannot_walk_is_refused() -> None:
         '[{"name":"Latitude and longitude difference file","value":' + escaped + "}]}}"
     )
     deep = '{"a":' * 100_000 + "1" + "}" * 100_000
+    # the padding is the point: an integer past Python's digit limit is valid JSON to PROJ, but not to json.loads
+    with pytest.raises(ValueError, match="digit"):
+        json.loads(padded)
     for bad in (padded, deep, "{not json"):
         with pytest.raises(SurveyError, match="not a CRS definition"):
             crs.check_definition(bad)
+
+
+def test_projjson_escaped_path_is_found_by_the_walk() -> None:
+    """The same escaped path in JSON Python *can* parse: the text scan can't see it, the walk must refuse it."""
+    escaped = '"\\u002fetc\\u002fshadow"'
+    walkable = (
+        '{"type":"BoundCRS","transformation":{"parameters":'
+        '[{"name":"Latitude and longitude difference file","value":' + escaped + "}]}}"
+    )
+    assert "/" not in walkable and json.loads(walkable)["transformation"]["parameters"][0]["value"] == "/etc/shadow"
+    with pytest.raises(SurveyError, match="not a CRS definition"):
+        crs.check_definition(walkable)
 
 
 def test_tools_get_the_definition_that_was_checked(monkeypatch: pytest.MonkeyPatch) -> None:
