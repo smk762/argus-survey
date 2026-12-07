@@ -15,14 +15,19 @@
 # ── Stage 1: the geo toolchain ────────────────────────────────────────────────
 FROM ubuntu:26.04 AS geo
 
-ARG MICROMAMBA_VERSION=2.3.3
+# micromamba is the one binary fetched before the lock can vouch for anything, so it is pinned like the
+# grids: the exact conda-forge package (what the micromamba install API redirects to), sha256 from anaconda.org.
+ARG MICROMAMBA_PKG=micromamba-2.3.3-0.tar.bz2
+ARG MICROMAMBA_SHA256=e7274528ceb9c20d048a428d6c22d7e02e268f8ffb762c4c365422347c8b8ba2
 ENV DEBIAN_FRONTEND=noninteractive MAMBA_ROOT_PREFIX=/opt/mamba
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates bzip2 curl \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL "https://micro.mamba.pm/api/micromamba/linux-64/${MICROMAMBA_VERSION}" \
-        | tar -xj -C /usr/local bin/micromamba
+    && curl -fsSL -o /tmp/micromamba.tar.bz2 "https://conda.anaconda.org/conda-forge/linux-64/${MICROMAMBA_PKG}" \
+    && echo "${MICROMAMBA_SHA256}  /tmp/micromamba.tar.bz2" | sha256sum -c - \
+    && tar -xjf /tmp/micromamba.tar.bz2 -C /usr/local bin/micromamba \
+    && rm /tmp/micromamba.tar.bz2
 
 COPY env/geo-linux-64.lock /tmp/geo.lock
 RUN micromamba create -y -q -p /opt/geo -f /tmp/geo.lock \
