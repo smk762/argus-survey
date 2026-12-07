@@ -34,14 +34,9 @@ x-survey: &survey
       read_only: true
       bind: {create_host_path: false}
     - {type: bind, source: "${SURVEY_JOBS_HOST:-./data/jobs}", target: /data/jobs, bind: {create_host_path: false}}
-    # The suite settings file (argus-cortex ADR-0009): /etc/argus/suite.env, owned by root, group argus
-    # (gid 8120), mode 640; `python -m argus_cortex.settings --container` prints the host steps and
-    # `--as <uid>:8120` checks it for this image. The directory, not the file, so a replaced file reaches
-    # a running container and a host without one still starts. A value set in `environment` wins.
-    - /etc/argus:/etc/argus:ro
-  # The suite file's group (argus), so the mode-640 file is readable as ${UID}.
-  group_add:
-    - "8120"
+    # No suite settings file (/etc/argus): survey reads its settings from its own environment only, no peer,
+    # GPU broker or store, and the file holds other services' credentials. Mount it by argus-cortex ADR-0009
+    # once survey reads a suite setting.
 
 services:
   survey:  # nosemgrep: service-peer-label  one-shot CLI (`compose run --rm survey <command>`), serves nothing; the peer is `serve`
