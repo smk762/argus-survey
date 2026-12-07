@@ -709,10 +709,10 @@ class StartEvent(_Model):
 
 
 class StepEvent(_Model):
-    """SSE ``step``: a (sub-)step started or finished (``run`` reports each of its steps)."""
+    """SSE ``step``: a (sub-)step started, finished or failed (``run`` reports each of its steps)."""
 
     step: str
-    state: Literal["start", "done"]
+    state: Literal["start", "done", "failed"]
     seconds: float | None = None
 
 

@@ -82,6 +82,17 @@ def test_step_records_timing(tmp_path: Path) -> None:
     assert "qa" in job.sidecar.timings and job.sidecar.steps_done == ["qa"]
 
 
+def test_a_failed_step_emits_a_terminal_event_and_is_not_done(tmp_path: Path) -> None:
+    """Every step "start" gets a terminal frame: "failed" when the body raises, which still propagates."""
+    job = JobStore(tmp_path).open("x", create=True)
+    events: list[tuple[str, dict]] = []
+    job.listeners.append(lambda e, d: events.append((e, d)))
+    with pytest.raises(SurveyError, match="boom"), job.step("qa"):
+        raise SurveyError("boom")
+    assert [d["state"] for e, d in events if e == "step"] == ["start", "failed"]
+    assert "qa" not in job.sidecar.steps_done and "qa" not in job.sidecar.timings
+
+
 def test_open_job_job_or_out(tmp_path: Path) -> None:
     with pytest.raises(SurveyError, match="exactly one"):
         open_job(None, None, jobs_root=tmp_path)

@@ -205,11 +205,18 @@ class Job:
 
     @contextmanager
     def step(self, name: str) -> Iterator[None]:
-        """Time a step into ``timings`` and mark it done on success."""
+        """Time a step into ``timings`` and mark it done on success; a failure emits ``failed`` and re-raises."""
         t0 = time.perf_counter()
         log.info("step.start", job=self.id, step=name)
         self.emit("step", StepEvent(step=name, state="start").model_dump(exclude_none=True))
-        yield
+        try:
+            yield
+        except BaseException:
+            # every "start" gets a terminal frame; the sidecar still records successful steps only
+            seconds = round(time.perf_counter() - t0, 3)
+            log.info("step.failed", job=self.id, step=name, seconds=seconds)
+            self.emit("step", StepEvent(step=name, state="failed", seconds=seconds).model_dump())
+            raise
         seconds = round(time.perf_counter() - t0, 3)
         tools = versions()
         with self._lock:
