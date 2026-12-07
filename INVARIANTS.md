@@ -31,5 +31,8 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | A stale `schema/survey-wire.schema.json` | `test_wire::test_committed_schema_is_current` |
 | A tracked file left out of the Docker build context, or an image that doesn't report its tag | `test_dockerignore::*`; `release.yml` "The pushed image reports the tag at /health" |
 | An image whose runtime stage runs as root (no non-root last `USER`) | `test_rules::test_the_image_does_not_run_as_root`, `::test_the_user_guard_reads_stages` |
+| A file the image build downloads (micromamba, datum grids) used before its pinned hash is checked | `test_dockerfile_pins::test_micromamba_is_checked_before_it_is_unpacked`, `::test_the_lock_script_uses_the_same_pinned_micromamba`; the grids by `sha256sum -c env/proj-grids.sha256` |
 | A release tag without its `## [X.Y.Z]` CHANGELOG section | `release.yml` build job, before anything publishes |
+| A CHANGELOG version with a category heading twice | `test_changelog::test_each_version_has_each_category_once` |
 | Work on `main` that `dev` lacks, or a PR into `main` other than the release PR from `dev` | CI `branches` job |
+| A PR into `main` from a fork's own branch named `dev` passing as the release PR | `test_ci_branches::test_release_pr_gate_requires_this_repos_dev` |

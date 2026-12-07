@@ -115,11 +115,14 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -eu
           if [ "$EVENT" = pull_request ]; then
-            if [ "$HEAD_REF" != dev ]; then
-              echo "::error::PRs into main come only from dev (the release PR); this one is from ${HEAD_REF}"
+            # head_ref is only a branch name: a fork's own "dev" must not pass as the release PR
+            if [ "$HEAD_REF" != dev ] || [ "$HEAD_REPO" != "$REPO" ]; then
+              echo "::error::PRs into main come only from ${REPO}'s dev (the release PR); this one is from ${HEAD_REPO}:${HEAD_REF}"
               exit 1
             fi
             exit 0

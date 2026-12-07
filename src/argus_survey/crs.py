@@ -283,10 +283,19 @@ def select_operation(
 
 
 def _unit(axis: dict[str, Any]) -> tuple[str, float]:
+    """(name, metres per unit). Only a length has a factor in metres: an angle or scale unit gets NaN.
+
+    PROJJSON's ``conversion_factor`` is to the unit's SI base, radians for an angle, so taking it as is
+    would make a radian or "unity" axis (factor 1) pass :func:`require_metric` as metres. The bare-string
+    shorthands are "metre", "degree" and "unity"; only the first is a length.
+    """
     unit = axis.get("unit", "metre")
     if isinstance(unit, str):
         return unit, 1.0 if unit == "metre" else math.nan
-    return str(unit.get("name", "unknown")), float(unit.get("conversion_factor", math.nan))
+    name = str(unit.get("name", "unknown"))
+    if unit.get("type") != "LinearUnit":
+        return name, math.nan
+    return name, float(unit.get("conversion_factor", math.nan))
 
 
 def _epsg(obj: dict[str, Any]) -> int | None:

@@ -7,13 +7,27 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
-
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
-
-### Changed
 - **argus-cortex 0.18 → 0.19**, pinned `>=0.19,<0.20` (base dependency and the `server` extra). The local
   `models.utcnow()` is gone: jobs, tools, the report and `JobSidecar`'s timestamps use argus-cortex's `utc_now()`,
   the same aware-UTC `datetime`, so `job.json` and the wire schema are unchanged (#87).
+- **Wire:** the SSE `step` event's `state` can be `failed`: a (sub-)step whose body raised now sends a terminal frame
+  after its `start` (the stream's `error` event still follows). `job.json` is unchanged; argus-sightline should
+  regenerate its types.
+
+### Fixed
+- **Runner:** a tool that ran and printed bytes that aren't UTF-8 (a latin-1 path in metadata, say) is a command
+  that ran, with its real exit code and output (undecodable bytes become U+FFFD). It was recorded as not run (exit 126).
+- **Units:** a CRS axis in an angle or scale unit has no metre factor, in PROJJSON's object form as in its shorthand,
+  so a radian or "unity" axis (factor 1 to its own base) can no longer pass the metres check.
+- **Viewer:** switching jobs while one is still loading no longer mixes the two jobs' layers ("source already
+  exists"); a profile's result goes to the job it was drawn on. Each point-cloud Load releases the last one's WebGL
+  context, geometry and resize observer, and overlapping Loads keep only the newest. Big COPC files are read past the
+  root hierarchy page, coarse levels first up to the point budget, and the log says when a cloud is partial.
+- **Build:** micromamba is fetched as the pinned conda-forge package and checked against its sha256 before it is
+  unpacked (Dockerfile and `env/lock.sh`).
+- **CI:** the release-PR gate also requires the PR's head to be this repository, so a fork's own `dev` branch can't
+  pass it.
 
 ## [0.3.0] - 2026-12-02
 
@@ -39,7 +53,8 @@ All notable changes to this project are documented here. The format follows
 - **`run` honours `force`:** `POST /jobs/{id}/run` accepted `"force": true` but dropped it, so re-running an ingested job was refused ("already ingested") and Sightline's redo from the capture panel never worked. `argus-survey run` gains `--force` to match `ingest`.
 - **`doctor` NAD83(2011) → NAVD88 check** (#69): with no extent, `select_operation` passed no spatial test, and projinfo's default (`contains`, against the CRSs' own areas of use) dropped the CONUS-only GEOID18 operation. It passes `intersects` again when there is no bbox; `contains` still applies to the data's extent.
 
-### Fixed (ai-code-auditor: 20 findings)
+From the ai-code-auditor review (20 findings):
+
 - **Safety:** a CRS definition must be spelled like one: an authority code (`EPSG:7850+5711`), an OGC URN, WKT, PROJJSON or a PROJ string. GDAL opens anything else as a file and fetches `http(s)://` URLs, so a path or URL given as a CRS was a local file read or an outbound request; `+init=` may only name `authority:code`. CRS *names* (`"GDA2020 / MGA zone 50"`) are no longer accepted.
 - **Datums:** with the data's extent known, operation candidates must be valid over the whole of it (`projinfo --spatial-test contains`, was `intersects`). `--operation` ignores surrounding whitespace. A point `gdaltransform` can't place no longer aborts the extent lookup. The 2D CRS taken from a compound PROJJSON keeps a `BoundCRS`'s datum shift. Scale factors refuse when `proj -V` answers for fewer points than it was given.
 - **Accuracy:** check points transformed into a geographic job CRS keep 10 decimals (6 was ~0.1 m of latitude).
@@ -51,7 +66,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.2.0] - 2026-11-19
 
-### Fixed (ai-code-auditor sweep: 73 findings fixed, 12 closed as not applicable)
+### Fixed
+
+From the ai-code-auditor sweep (73 findings fixed, 12 closed as not applicable):
+
 - **QA density and gaps:** a covered cell with no points became `-9999 / cell_area` (a large negative "density" at 0.5 m, silently dropped at 1 m), because `gdal raster calc` does not propagate nodata. Empty covered cells now count as zero-density gaps, so gap % can read higher than before, correctly.
 - **Accuracy:** blunder screening without a class target (every VVA, and an NVA without `--class-cm`) tests each residual against 3 × the RMSE of the group's *other* residuals (leave-one-out); with the group's own RMSE a blunder could never be flagged in a group of 9 or fewer. Groups under 3 points are not screened, and the report says so. NVA pass/fail is judged at the printed 0.1 cm, so 7.0 cm meets a 7 cm class. Check-point CSV errors name the row; short rows, non-finite coordinates and cct's per-point error lines raise a clear error.
 - **Datums:** vertical datums without EPSG codes are compared by name in volume/cut-fill (two code-less datums used to pass unchecked); `--design-vertical`/`--base-vertical` accept `ellipsoidal`. Coordinate epochs (`EPSG:x@epoch`, PROJJSON `CoordinateMetadata`) are recorded instead of refused. Oblique Mercator (Hotine) working CRSs are accepted. `--operation` falls through to a matching candidate whose grids are on disk. Scale factors read ellipsoid axes in their own units (Clarke's feet) and handle spheres.
@@ -61,7 +79,6 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - **Wire:** `res`, `interval` and `density_res` have a minimum of 0.01 m (API and CLI); `dsm_method` is `idw|max` and `chm_method` `max|radius`; `index` is ≥ 0. argus-sightline must regenerate its types.
-
 - **Job ids are checked by argus-cortex's `fs.safe_name`** (argus-cortex 0.8, ai-code-auditor#56): the same rule as before (start alphanumeric, then letters, digits, `.`, `_` or `-`), now matched against the whole string and capped at 128 characters. argus-cortex (pydantic-only without extras) is now a base dependency, pinned `>=0.8,<0.9`, as is the `server` extra's.
 
 ## [0.1.2] - 2026-11-14
