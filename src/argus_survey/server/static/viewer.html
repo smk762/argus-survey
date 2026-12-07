@@ -124,7 +124,17 @@ import { Copc } from "copc";
 import { createLazPerf } from "laz-perf";
 
 const params = new URLSearchParams(location.search);
-const API = (params.get("api") || location.origin).replace(/\/$/, "");
+// ?api= points the viewer at another argus-survey server; only an http(s) URL, so it can't become a javascript: link.
+const API = (() => {
+  const raw = params.get("api");
+  if (!raw) return location.origin;
+  try {
+    const u = new URL(raw, location.href);
+    if (u.protocol === "http:" || u.protocol === "https:") return u.href.replace(/\/$/, "");
+  } catch { /* not a URL: fall through */ }
+  console.warn(`viewer: ignoring ?api=${raw}: not an http(s) URL`);
+  return location.origin;
+})();
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 window.addEventListener("error", (e) => log(`error: ${e.message}`));
@@ -284,8 +294,12 @@ map.on("dblclick", async () => {
     if (event === "command") log(`  #${data.index} ${data.step} · ${data.tool} ${data.seconds}s`);
     if (event === "error") log(`profile failed: ${data.message}`);
     if (event === "done" && job.job_id === id) {
-      $("profile").innerHTML = `<img alt="Profile along the drawn line" src="${API}/jobs/${id}/profile_svg?t=${Date.now()}">`
-        + `<p style="padding:0 12px"><a href="${API}/jobs/${id}/profile">profile.csv</a></p>`;
+      // Built as elements, never HTML: API and the job id are text that must not become markup.
+      const img = Object.assign(document.createElement("img"), {
+        alt: "Profile along the drawn line", src: `${API}/jobs/${id}/profile_svg?t=${Date.now()}` });
+      const a = Object.assign(document.createElement("a"), { href: `${API}/jobs/${id}/profile`, textContent: "profile.csv" });
+      const p = document.createElement("p"); p.style.padding = "0 12px"; p.append(a);
+      $("profile").replaceChildren(img, p);
     }
   }
 });

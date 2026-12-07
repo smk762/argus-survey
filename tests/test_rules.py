@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import re
 import shutil
 import subprocess
 import tomllib
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -172,21 +176,27 @@ def test_the_user_guard_reads_stages(dockerfile: str, root: bool) -> None:
     assert is_root(final_user(dockerfile)) is root
 
 
-# A `uses:` that is a remote action or reusable workflow (not `./local`), and the ref after its `@`.
-USES = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#./][^\s#@]*)@(\S+)", re.M)
+# A `uses:` that is a remote action or reusable workflow (not `./local`), and the ref after its `@`; quotes optional.
+USES = re.compile(r"""^\s*(?:-\s*)?uses:\s*["']?([^\s#./"'][^\s#@"']*)@([^\s#"']+)""", re.M)
 
 
 def unpinned_actions(workflow: str) -> list[str]:
     return [f"{action}@{ref}" for action, ref in USES.findall(workflow) if not re.fullmatch(r"[0-9a-f]{40}", ref)]
 
 
+def action_files() -> list[Path]:
+    """Every file GitHub reads `uses:` from: workflows and composite actions."""
+    gh = ROOT / ".github"
+    return sorted([*(gh / "workflows").glob("*.y*ml"), *(gh / "actions").glob("**/action.y*ml")])
+
+
 def test_workflow_actions_are_pinned_to_commit_shas() -> None:
     """A tag or branch can be repointed by the action's owner; a full commit SHA can't (dependabot keeps it current)."""
-    unpinned = {
-        p.name: bad
-        for p in sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
-        if (bad := unpinned_actions(p.read_text()))
-    }
+    files = action_files()
+    assert files, "no workflow files under .github/; did they move?"
+    texts = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in files}
+    assert sum(len(USES.findall(t)) for t in texts.values()) > 0, "no `uses:` found; did the pattern break?"
+    unpinned = {name: bad for name, t in texts.items() if (bad := unpinned_actions(t))}
     assert not unpinned, f"actions not pinned to a 40-character commit SHA: {unpinned}"
 
 
@@ -198,34 +208,133 @@ def test_the_pin_guard_sees_tags_and_branches() -> None:
         uses: org/repo/.github/workflows/x.yml@main
       - uses: actions/checkout@{sha} # v4.4.0
       - uses: ./.github/actions/local
+      - uses: "actions/setup-python@v5"
+      - uses: 'actions/cache@{sha}'
     """
     assert unpinned_actions(wf) == [
         "actions/checkout@v4",
         "pypa/gh-action-pypi-publish@release/v1",
         "org/repo/.github/workflows/x.yml@main",
+        "actions/setup-python@v5",
     ]
+
+
+def dependabot_without_cooldown(text: str) -> list[str]:
+    """The `updates:` entries without a cooldown of 7+ days, by ecosystem. An entry may start with any key."""
+    body = text.split("\nupdates:", 1)[1] if "\nupdates:" in text else ""
+    first = re.search(r"^([ \t]*)-\s", body, re.M)
+    if not first:
+        return ["(no updates entries)"]
+    bad = []
+    for entry in re.split(rf"^(?={re.escape(first.group(1))}-\s)", body[first.start() :], flags=re.M):
+        if not entry.strip():
+            continue
+        eco = re.search(r"^[ \t-]*package-ecosystem:\s*(\S+)", entry, re.M)
+        days = re.search(r"^\s+cooldown:\s*\n\s+default-days:\s*(\d+)", entry, re.M)
+        if not (eco and days and int(days.group(1)) >= 7):
+            bad.append(eco.group(1) if eco else entry.strip().splitlines()[0])
+    return bad
 
 
 def test_dependabot_waits_a_week_for_new_releases() -> None:
     """A cooldown on every ecosystem: a freshly published (possibly hijacked) release isn't proposed straight away."""
-    text = (ROOT / ".github" / "dependabot.yml").read_text()
-    entries = re.split(r"^\s*-\s*package-ecosystem:", text, flags=re.M)[1:]
-    assert entries, "no package-ecosystem entries in dependabot.yml"
-    for entry in entries:
-        days = re.search(r"^\s+cooldown:\s*\n\s+default-days:\s*(\d+)", entry, re.M)
-        assert days and int(days.group(1)) >= 7, f"dependabot entry without a cooldown of 7+ days: {entry.split()[0]}"
+    bad = dependabot_without_cooldown((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    assert not bad, f"dependabot entries without a cooldown of 7+ days: {bad}"
 
 
-# A <link href> or <script src> tag that loads from another origin.
-EXTERNAL_TAG = re.compile(r"<(?:link|script)\b[^>]*\b(?:href|src)=\"https?://[^>]*>", re.S)
+def test_the_cooldown_guard_reads_each_entry_on_its_own() -> None:
+    text = """version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    cooldown:
+      default-days: 7
+  - directory: /
+    package-ecosystem: pip
+    ignore:
+      - dependency-name: x
+  - package-ecosystem: docker
+    cooldown:
+      default-days: 3
+"""
+    assert dependabot_without_cooldown(text) == ["pip", "docker"]
+
+
+class _ExternalTags(HTMLParser):
+    """Each <link href> / <script src> that loads from another origin, with its parsed attributes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[dict[str, str | None]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = dict(attrs)
+        url = a.get("href" if tag == "link" else "src") if tag in {"link", "script"} else None
+        if url and re.match(r"https?://", url, re.I):
+            self.tags.append(a)
+
+
+SRI_BYTES = {"384": 48, "512": 64}
+
+
+def sri_problems(html: str) -> tuple[int, list[str]]:
+    """How many external tags there are, and those whose integrity isn't a real SHA-384/512 digest or lack crossorigin."""
+    parser = _ExternalTags()
+    parser.feed(html)
+    bad = []
+    for a in parser.tags:
+        m = re.fullmatch(r"sha(384|512)-([A-Za-z0-9+/]+={0,2})", a.get("integrity") or "")
+        try:
+            ok = bool(m) and len(base64.b64decode(m.group(2), validate=True)) == SRI_BYTES[m.group(1)]  # type: ignore[union-attr]
+        except binascii.Error:
+            ok = False
+        if not ok or "crossorigin" not in a:
+            bad.append(str(a.get("href") or a.get("src")))
+    return len(parser.tags), bad
 
 
 def test_viewer_cdn_tags_carry_subresource_integrity() -> None:
-    """The viewer's CDN stylesheet and scripts are hash-pinned: a tampered CDN file is refused by the browser."""
-    html = (ROOT / "src" / "argus_survey" / "server" / "static" / "viewer.html").read_text()
-    tags = EXTERNAL_TAG.findall(html)
-    assert tags, "found no CDN tags in viewer.html; did the pattern break?"
-    bad = [
-        t for t in tags if not re.search(r'\bintegrity="sha(?:384|512)-[A-Za-z0-9+/=]+"', t) or "crossorigin=" not in t
-    ]
-    assert not bad, f"CDN tags without integrity + crossorigin: {bad}"
+    """The viewer's CDN stylesheet and scripts are hash-pinned: a tampered CDN file is refused by the browser.
+
+    This checks each pin is a well-formed SHA-384/512 digest; that it matches the file is the browser's check at load
+    time (a stale hash blocks the library and the viewer visibly fails), since the unit tests don't use the network.
+    """
+    html = (ROOT / "src" / "argus_survey" / "server" / "static" / "viewer.html").read_text(encoding="utf-8")
+    found, bad = sri_problems(html)
+    assert found, "found no CDN tags in viewer.html; did the parser break?"
+    assert not bad, f"CDN tags without a valid integrity digest + crossorigin: {bad}"
+
+
+def test_the_sri_guard_parses_attributes() -> None:
+    good = "sha384-" + base64.b64encode(hashlib.sha384(b"x").digest()).decode()
+    html = f"""
+    <link rel="stylesheet" href="https://cdn.example/ok.css" integrity="{good}" crossorigin="anonymous">
+    <script src='https://cdn.example/single.js'></script>
+    <script src=https://cdn.example/bare.js></script>
+    <script src="https://cdn.example/short.js" integrity="sha384-AAAA" crossorigin="anonymous"></script>
+    <script src="https://cdn.example/data.js" data-integrity="{good}" data-crossorigin="anonymous"></script>
+    <script src="https://cdn.example/nocors.js" integrity="{good}"></script>
+    <script src="/local.js"></script>
+    """
+    assert sri_problems(html) == (
+        6,
+        [
+            "https://cdn.example/single.js",
+            "https://cdn.example/bare.js",
+            "https://cdn.example/short.js",
+            "https://cdn.example/data.js",
+            "https://cdn.example/nocors.js",
+        ],
+    )
+
+
+def test_viewer_never_writes_api_or_job_ids_as_html() -> None:
+    """`?api=` and job ids are text: interpolated into innerHTML, a crafted ?api= value becomes markup (DOM XSS)."""
+    html = (ROOT / "src" / "argus_survey" / "server" / "static" / "viewer.html").read_text(encoding="utf-8")
+    writes = re.findall(r"\.innerHTML\s*\+?=(.*?);\s*$", html, re.S | re.M)
+    assert writes, "found no innerHTML writes; did the pattern break?"
+    raw = [w.strip()[:80] for w in writes if re.search(r"\$\{\s*(?:API|id|job\.job_id|s\.job_id)\b", w)]
+    assert not raw, f"innerHTML built from API or a job id: {raw}"
+    assert re.search(r"u\.protocol === \"http:\" \|\| u\.protocol === \"https:\"", html), (
+        "?api= isn't limited to http(s)"
+    )

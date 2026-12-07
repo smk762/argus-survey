@@ -16,6 +16,12 @@ All notable changes to this project are documented here. The format follows
   regenerate its types.
 
 ### Fixed
+- **Viewer:** `?api=` is accepted only as an http(s) URL (anything else falls back to the page's origin), and the
+  profile image and CSV link are built as elements: a crafted `?api=` could break out of the `innerHTML` attribute
+  it was pasted into (DOM XSS).
+- **Tests:** the repo guards read what they claim to: quoted `uses:` refs and composite actions are pin-checked, and
+  an empty scan fails; each dependabot entry is read on its own whatever key it starts with; CDN tags are parsed
+  (single-quoted and bare attributes too) and an integrity value must decode to a full SHA-384/512 digest.
 - **Profile:** a drawn line of one repeated position (a double-click sends the same spot twice) is refused with
   "at least two distinct positions" instead of running a profile of nothing; the viewer no longer adds a vertex where
   the last one is, so a double-click ends the line without duplicating it.
