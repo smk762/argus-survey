@@ -39,7 +39,7 @@ RUN micromamba create -y -q -p /opt/geo -f /tmp/geo.lock \
     # package doesn't depend on; drop any plugin that can't load so every `pdal` call
     # isn't prefixed by load errors on stderr.
     && for so in /opt/geo/lib/libpdal_plugin_*.so; do \
-        if LD_LIBRARY_PATH=/opt/geo/lib ldd "$so" | grep -q 'not found'; then echo "drop $so"; rm "$so"; fi; \
+        if LD_LIBRARY_PATH=/opt/geo/lib ldd "$so" | grep -q 'not found'; then echo "drop $so"; rm "$so" || exit 1; fi; \
     done
 
 COPY env/proj-grids.sha256 /tmp/proj-grids.sha256

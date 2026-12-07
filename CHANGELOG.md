@@ -16,6 +16,15 @@ All notable changes to this project are documented here. The format follows
   regenerate its types.
 
 ### Fixed
+- **Profile:** a drawn line of one repeated position (a double-click sends the same spot twice) is refused with
+  "at least two distinct positions" instead of running a profile of nothing; the viewer no longer adds a vertex where
+  the last one is, so a double-click ends the line without duplicating it.
+- **Volume:** the intermediate `difference_bands.tif` (six Float64 bands of the grid) is removed when zonal-stats
+  fails, not only when it succeeds.
+- **Build:** a failed removal of an unloadable PDAL plugin fails the image build instead of being ignored.
+- **CI:** `ci.yml` and `suite.yml` declare `permissions: contents: read`, so their token no longer inherits the
+  repository default; `test_rules` checks every workflow has a top-level block. INVARIANTS.md citations name their
+  tests (`module::*` only proved the file existed).
 - **Runner:** a tool that ran and printed bytes that aren't UTF-8 (a latin-1 path in metadata, say) is a command
   that ran, with its real exit code and output (undecodable bytes become U+FFFD). It was recorded as not run (exit 126).
 - **Units:** a CRS axis in an angle or scale unit has no metre factor, in PROJJSON's object form as in its shorthand,
