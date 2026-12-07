@@ -105,47 +105,49 @@ def difference_volumes(
     ):
         argv += ["--calc", expr]
     run(argv, step=step, sink=sink, env=rasters.NO_PAM)
-    out = run(
-        [
-            "gdal",
-            "raster",
-            "zonal-stats",
-            "-i",
-            str(bands),
-            "--zones",
-            str(zones_gpkg),
-            "--stat",
-            "sum",
-            "--pixels",
-            "fractional",
-            "--include-field",
-            "name",
-            "-f",
-            "CSV",
-            "-o",
-            "/vsistdout/",
-        ],
-        step=step,
-        sink=sink,
-    ).stdout
-    a = grid.cell_area
-    result: dict[str, dict[str, float]] = {}
-    for row in csv.DictReader(io.StringIO(out)):
-        s = [float(row.get(f"sum_band_{i}") or 0.0) for i in range(1, 7)]
-        name = row["name"]
-        prev = result.get(name)
-        vals = {
-            "above_m3": s[0] * a,
-            "below_m3": s[1] * a,
-            "area_above_m2": s[2] * a,
-            "area_below_m2": s[3] * a,
-            "void_m2": s[4] * a,
-            "area_m2": s[5] * a,
-        }
-        if prev:  # several features sharing a name are one zone
-            vals = {k: prev[k] + v for k, v in vals.items()}
-        result[name] = vals
-    bands.unlink(missing_ok=True)
+    try:  # the bands raster is six Float64 bands of the whole grid: never leave it behind
+        out = run(
+            [
+                "gdal",
+                "raster",
+                "zonal-stats",
+                "-i",
+                str(bands),
+                "--zones",
+                str(zones_gpkg),
+                "--stat",
+                "sum",
+                "--pixels",
+                "fractional",
+                "--include-field",
+                "name",
+                "-f",
+                "CSV",
+                "-o",
+                "/vsistdout/",
+            ],
+            step=step,
+            sink=sink,
+        ).stdout
+        a = grid.cell_area
+        result: dict[str, dict[str, float]] = {}
+        for row in csv.DictReader(io.StringIO(out)):
+            s = [float(row.get(f"sum_band_{i}") or 0.0) for i in range(1, 7)]
+            name = row["name"]
+            prev = result.get(name)
+            vals = {
+                "above_m3": s[0] * a,
+                "below_m3": s[1] * a,
+                "area_above_m2": s[2] * a,
+                "area_below_m2": s[3] * a,
+                "void_m2": s[4] * a,
+                "area_m2": s[5] * a,
+            }
+            if prev:  # several features sharing a name are one zone
+                vals = {k: prev[k] + v for k, v in vals.items()}
+            result[name] = vals
+    finally:
+        bands.unlink(missing_ok=True)
     return result
 
 

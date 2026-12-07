@@ -13,6 +13,10 @@ on:
   pull_request:
     branches: [main, dev]
 
+# Nothing here writes to the repo; the reusable suite-rules and docs-check workflows inherit this too.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

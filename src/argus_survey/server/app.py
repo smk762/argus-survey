@@ -333,8 +333,12 @@ def create_app(
             if (b.line is None) == (b.line_file is None):
                 raise SurveyError("give exactly one of line (GeoJSON geometry, WGS 84) or line_file")
             if b.line is not None:
-                if b.line.get("type") != "LineString" or len(b.line.get("coordinates") or []) < 2:
-                    raise SurveyError("line must be a GeoJSON LineString with at least two positions")
+                try:  # a double-click lands twice on one spot: [p, p] is two positions but no line
+                    distinct = {tuple(float(v) for v in pos) for pos in b.line.get("coordinates") or []}
+                except (TypeError, ValueError):
+                    distinct = set()
+                if b.line.get("type") != "LineString" or len(distinct) < 2:
+                    raise SurveyError("line must be a GeoJSON LineString with at least two distinct positions")
                 path = drawn_file(j, "drawn-line", "drawn line", b.line)
                 return profile(j, path, step=b.step, line_srs="EPSG:4326")
             return profile(j, data_path(b.line_file, "line_file"), step=b.step, line_srs=b.line_srs)  # type: ignore[arg-type]

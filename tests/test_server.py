@@ -124,6 +124,17 @@ def test_volume_refuses_a_file_and_a_drawn_polygon_together(roots) -> None:  # t
     assert events[-1][0] == "error" and "drawn polygon" in events[-1][1]["message"]
 
 
+def test_profile_refuses_a_line_of_one_repeated_position(roots) -> None:  # type: ignore[no-untyped-def]
+    """A double-click on the map sends [p, p]: two positions, no line."""
+    from argus_survey.jobs import JobStore
+
+    JobStore(roots[1]).open("j1", create=True)
+    for coords in ([[115.9, -31.9], [115.9, -31.9]], [[115.9, -31.9]], [["a", "b"], [1, 2]]):
+        body = {"line": {"type": "LineString", "coordinates": coords}}
+        events = sse(client(roots, True).post("/jobs/j1/profile", json=body).text)
+        assert events[-1][0] == "error" and "two distinct positions" in events[-1][1]["message"], coords
+
+
 def test_viewer_is_served(roots) -> None:  # type: ignore[no-untyped-def]
     r = client(roots, False).get("/viewer")
     assert r.status_code == 200 and "<html" in r.text.lower()

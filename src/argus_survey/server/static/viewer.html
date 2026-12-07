@@ -260,6 +260,9 @@ $("draw").addEventListener("click", () => {
 });
 map.on("click", (e) => {
   if (!drawing) return;
+  // A double-click fires click, click, dblclick: skip the second click's vertex, so one spot can't pass as a line.
+  const last = drawing.at(-1);
+  if (last && map.project(last).dist(e.point) < 4) return;
   drawing.push([e.lngLat.lng, e.lngLat.lat]);
   const data = { type: "Feature", geometry: { type: "LineString", coordinates: drawing } };
   if (map.getSource("drawn")) map.getSource("drawn").setData(data);

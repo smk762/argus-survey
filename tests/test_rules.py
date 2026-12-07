@@ -106,18 +106,31 @@ def test_no_banned_pdal_stages() -> None:
 def test_must_never_table_names_real_tests() -> None:
     """Every test INVARIANTS.md's table cites exists, so a rename can't leave a rule unchecked."""
     table = (ROOT / "INVARIANTS.md").read_text(encoding="utf-8")
-    cited, missing = 0, []
+    cited, missing, wildcards = 0, [], []
     for row in table.splitlines():
         if not row.startswith("| ") or row.startswith("| Never"):
             continue
         module = None
-        for mod, name in re.findall(r"`(test_\w+)?::(\w+|\*)`", row):
+        # `module::*` would check only that the file exists, so every citation names its tests.
+        wildcards += re.findall(r"`(?:test_\w+)?::\*`", row)
+        for mod, name in re.findall(r"`(test_\w+)?::(\w+)`", row):
             module = mod or module
             path = ROOT / "tests" / f"{module}.py"
             cited += 1
-            if not path.is_file() or (name != "*" and not re.search(rf"^def {name}\(", path.read_text(), re.M)):
+            if not path.is_file() or not re.search(rf"^def {name}\(", path.read_text(), re.M):
                 missing.append(f"{module}::{name}")
+    assert not wildcards, f"INVARIANTS.md cites whole modules; name the tests instead: {wildcards}"
     assert cited > 20 and not missing, f"INVARIANTS.md cites tests that don't exist: {missing}"
+
+
+def test_workflows_declare_least_privilege_permissions() -> None:
+    """Without a top-level `permissions:` a workflow's token gets the repository default, which can be read-write."""
+    bare = [
+        p.name
+        for p in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+        if not re.search(r"^permissions:", p.read_text(encoding="utf-8"), re.M)
+    ]
+    assert not bare, f"workflows without a top-level permissions block: {bare}"
 
 
 def final_user(dockerfile: str) -> str | None:
