@@ -18,6 +18,19 @@ All notable changes to this project are documented here. The format follows
   (`test_wire::test_committed_schema_is_current` holds it to the models), so argus-sightline should regenerate its
   types from it (`npm run wire:local`, or `wire:pull` after the tag).
 
+### Security
+- **Products open sandboxed.** HTML and SVG products (the report, the profile SVG) open inline from the API's origin;
+  every product response now carries `Content-Security-Policy: sandbox; default-src 'none'` (inline CSS and data:
+  images allowed) and `nosniff`, so markup that slipped past the generators' escaping can't run script as that origin.
+- **Viewer modules are hash-pinned.** three, OrbitControls, copc and laz-perf, and what they import (three.core.js,
+  cross-fetch), are pinned in the import map's `integrity` table; the laz-perf wasm is fetched with its SHA-384 and
+  handed to laz-perf, which fetches nothing itself. A browser that supports import-map integrity (Chrome 127+) refuses
+  a CDN file that changed. `test_rules` checks every module, prefix import and CDN URL in the module script is pinned.
+- **Viewer builds its DOM from elements.** No `innerHTML` is left: the info panel, layer toggles and job list use
+  `textContent` and `new Option`, and `test_rules` refuses any HTML sink (`innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `document.write`, `srcdoc`, …) rather than looking for particular variable names.
+  `test_rules` treats protocol-relative (`//cdn/x`) and whitespace-padded URLs as external when checking SRI.
+
 ### Fixed
 - **Server:** a step whose worker thread can't start (thread exhaustion) frees its job, which answered 409 "already
   processing" until a restart. Parallel tiles' SSE `command` frames are sent in `index` order.
@@ -28,6 +41,8 @@ All notable changes to this project are documented here. The format follows
   into any tar no longer passes); the dependabot guard finds `updates:` on the first line and `default-days` among a
   cooldown's other keys; the changelog guard flags a version with no category heading.
 - **Wire docs:** `ZoneVolume` no longer says all its values are positive: `net_m3` and `ground_net_m3` are signed.
+- **Viewer:** colouring a cloud whose 2–98 % height or intensity range is flat no longer divides by zero (`ramp(NaN)`
+  threw, and the cloud never rendered behind a misleading "Could not stream points").
 - **Viewer:** `?api=` is accepted only as an http(s) URL (anything else falls back to the page's origin), and the
   profile image and CSV link are built as elements: a crafted `?api=` could break out of the `innerHTML` attribute
   it was pasted into (DOM XSS).
