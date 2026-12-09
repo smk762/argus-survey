@@ -73,12 +73,25 @@ a { color: var(--accent); }
      (zenika/alpine-chrome, flag use-angle=swiftshader; ?points=1 auto-loads the cloud). -->
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"
   integrity="sha384-5+cfbwT0iiub6VsQAdn6yz16nr6sDiQoHx6tm4O8OVYXHYOxcffFmCJBL0dgdvGp" crossorigin="anonymous"></script>
+<!-- Modules can't carry an integrity attribute, so the import map pins them: every module the viewer loads,
+     the ones they import too (three.core.js, cross-fetch and laz-perf/+esm under copc). A browser refuses a module whose
+     bytes don't match. After a bump, re-hash each URL (curl -sL URL | openssl dgst -sha384 -binary | base64) and re-list
+     what the new versions import. The laz-perf wasm is pinned where it is fetched (LAZ_WASM). -->
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
   "copc": "https://cdn.jsdelivr.net/npm/copc@0.0.9/+esm",
   "laz-perf": "https://cdn.jsdelivr.net/npm/laz-perf@0.0.7/lib/web/index.js/+esm"
+},
+  "integrity": {
+  "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js": "sha384-m8JoFX52V6NGv2usipnlLJKnJfL7IE8dbniPDDCSGSQv3Hm4n6PjfV6syVwfuoRc",
+  "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.core.js": "sha384-mdKeCwPEcbDvzaxwhm+MVuLoMou+E7jQqrs4tmu/n8HBYPGI1kZt0MkJxlMR4zFM",
+  "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/controls/OrbitControls.js": "sha384-LSqANrugPGTgf0eYsQTloqKWy926dOOXo2iZ9y6wLMIDEQoU9AaCLJF1Vcc7oJXr",
+  "https://cdn.jsdelivr.net/npm/copc@0.0.9/+esm": "sha384-fJrZNic6kZERsmI/p4G8H5lTyqR/QIXQ/Cp+GwJSW391KU/p+E7yfGxyiK6OyKbQ",
+  "https://cdn.jsdelivr.net/npm/cross-fetch@4.1.0/+esm": "sha384-hmQ3UiQhfPiWLWJ6EBZU4LYFY6cjITOi/R6sF3BWGzsSn1Cyl7ewXZm84j81ImaZ",
+  "https://cdn.jsdelivr.net/npm/laz-perf@0.0.7/lib/web/index.js/+esm": "sha384-rER3MZuoaz/DNseINr2CA0ZWzx/H1+q46+hNyIHZKW//yVfkYEI74//8yg64ryaE",
+  "https://cdn.jsdelivr.net/npm/laz-perf@0.0.7/+esm": "sha384-rER3MZuoaz/DNseINr2CA0ZWzx/H1+q46+hNyIHZKW//yVfkYEI74//8yg64ryaE"
 } }
 </script>
 </head>
@@ -136,7 +149,13 @@ const API = (() => {
   return location.origin;
 })();
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+// laz-perf's decoder, fetched here so the browser checks its hash; with wasmBinary set, laz-perf fetches nothing itself.
+const LAZ_WASM = { url: "https://cdn.jsdelivr.net/npm/laz-perf@0.0.7/lib/web/laz-perf.wasm", integrity: "sha384-Itq5UI4XE/vCzo2cnwalncSPxDaoFJxRCSaJBfXdfqBKeE0/6nvARBhpJY3Is1b2" };
+async function fetchPinned({ url, integrity }) {
+  const r = await fetch(url, { integrity });
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  return r.arrayBuffer();
+}
 window.addEventListener("error", (e) => log(`error: ${e.message}`));
 window.addEventListener("unhandledrejection", (e) => log(`error: ${e.reason?.message || e.reason}`));
 const log = (msg) => { const el = $("log"); el.textContent += msg + "\n"; el.scrollTop = el.scrollHeight; };
@@ -191,39 +210,46 @@ async function addVector(j, gen, kind, visible) {
 }
 
 function layerToggles(available) {
-  const box = $("layers"); box.innerHTML = "";
+  const box = $("layers"); box.replaceChildren();
   for (const [kind, label] of [...RASTERS, ...VECTORS]) {
     if (!available.includes(kind)) continue;
     const vis = map.getLayoutProperty(kind, "visibility") !== "none";
-    const el = document.createElement("label");
-    el.innerHTML = `<input type="checkbox" ${vis ? "checked" : ""}> ${esc(label)}`;
-    el.querySelector("input").addEventListener("change", (e) =>
-      map.setLayoutProperty(kind, "visibility", e.target.checked ? "visible" : "none"));
+    const el = document.createElement("label"), input = document.createElement("input");
+    input.type = "checkbox"; input.checked = vis;
+    input.addEventListener("change", (e) => map.setLayoutProperty(kind, "visibility", e.target.checked ? "visible" : "none"));
+    el.append(input, ` ${label}`);
     box.appendChild(el);
   }
 }
 
 function infoPanel(s) {
-  const c = s.crs, rows = [];
-  const row = (k, v) => rows.push(`<tr><th>${esc(k)}</th><td>${v}</td></tr>`);
+  // Built as elements with textContent: names, CRS strings and warnings from the API are never parsed as HTML.
+  const c = s.crs, table = document.createElement("table");
+  const node = (tag, text, cls) => { const n = document.createElement(tag); n.textContent = text; if (cls) n.className = cls; return n; };
+  const row = (k, v) => {
+    const tr = document.createElement("tr"), td = document.createElement("td");
+    td.append(v);  // a string becomes a text node
+    tr.append(node("th", k), td);
+    table.append(tr);
+  };
   if (c) {
-    row("CRS", esc(c.name));
-    row("Vertical", c.vertical ? esc(`${c.vertical.name} [${c.height_reference}]`) : "<strong>none</strong>");
-    if (c.geoid) row("Geoid", esc(c.geoid));
+    row("CRS", c.name);
+    row("Vertical", c.vertical ? `${c.vertical.name} [${c.height_reference}]` : node("strong", "none"));
+    if (c.geoid) row("Geoid", c.geoid);
   }
-  if (s.ingest) row("Points", esc(s.ingest.output_count.toLocaleString()) + ` · ${esc(s.ingest.source_type)}`);
-  if (s.qa) row("Density p50", esc(`${s.qa.density.p50.toFixed(1)} pts/m²`));
-  if (s.ground) row("Ground", esc(`${s.ground.ground_percent.toFixed(1)}% · spacing ${s.ground.ground_spacing} m`));
+  if (s.ingest) row("Points", `${s.ingest.output_count.toLocaleString()} · ${s.ingest.source_type}`);
+  if (s.qa) row("Density p50", `${s.qa.density.p50.toFixed(1)} pts/m²`);
+  if (s.ground) row("Ground", `${s.ground.ground_percent.toFixed(1)}% · spacing ${s.ground.ground_spacing} m`);
   if (s.surfaces) for (const [k, v] of Object.entries(s.surfaces.surfaces))
-    row(k.toUpperCase(), esc(`${s.surfaces.grid.res} m · voids ${v.void_percent.toFixed(2)}%`));
+    row(k.toUpperCase(), `${s.surfaces.grid.res} m · voids ${v.void_percent.toFixed(2)}%`);
   for (const v of s.volumes || []) for (const z of v.zones)
-    row(`${v.kind}: ${z.name}`, esc(`+${z.above_m3.toFixed(2)} / −${z.below_m3.toFixed(2)} m³ (${z.base})`));
-  if (s.change) row("Change", esc(`gain ${s.change.gain_m3} · loss ${s.change.loss_m3} m³ (LoD ${s.change.lod_m} m)`));
-  if (s.accuracy) row("Accuracy", esc(s.accuracy.statement));
+    row(`${v.kind}: ${z.name}`, `+${z.above_m3.toFixed(2)} / −${z.below_m3.toFixed(2)} m³ (${z.base})`);
+  if (s.change) row("Change", `gain ${s.change.gain_m3} · loss ${s.change.loss_m3} m³ (LoD ${s.change.lod_m} m)`);
+  if (s.accuracy) row("Accuracy", s.accuracy.statement);
   const banners = [];
-  if (c && c.vertical_assumed) banners.push(`<div class="banner bad">Vertical datum ASSUMED: ${esc(c.vertical_assumed)}</div>`);
-  for (const w of s.warnings || []) banners.push(`<div class="banner warn">${esc(w)}</div>`);
-  $("info").innerHTML = banners.join("") + `<table>${rows.join("")}</table>`;
+  if (c && c.vertical_assumed) banners.push(node("div", `Vertical datum ASSUMED: ${c.vertical_assumed}`, "banner bad"));
+  for (const w of s.warnings || []) banners.push(node("div", w, "banner warn"));
+  $("info").replaceChildren(...banners, table);
   $("crs").textContent = c ? c.name : "";
   const rep = $("report");
   rep.href = s.products.report ? `${API}/jobs/${s.job_id}/report` : "#";
@@ -237,7 +263,7 @@ async function openJob(id) {
   if (gen !== openGen) return;  // the user picked another job meanwhile: never mix two jobs' layers
   job = j;
   history.replaceState(null, "", `?${new URLSearchParams({ ...Object.fromEntries(params), job: id })}`);
-  clearJobLayers(); disposePoints(); $("profile").innerHTML = "";
+  clearJobLayers(); disposePoints(); $("profile").replaceChildren();
   infoPanel(job);
   const available = [];
   let corners = null;
@@ -375,7 +401,7 @@ $("loadpts").addEventListener("click", async () => {
   const msg = $("ptsmsg");
   try {
     msg.textContent = "Reading COPC header…";
-    lazPerf = lazPerf || await createLazPerf({ locateFile: () => "https://cdn.jsdelivr.net/npm/laz-perf@0.0.7/lib/web/laz-perf.wasm" });
+    lazPerf = lazPerf || await createLazPerf({ wasmBinary: await fetchPinned(LAZ_WASM) });
     const copc = await Copc.create(url);
     if (stale()) return;
     const hierarchy = await loadHierarchy(url, copc, stale);
@@ -442,7 +468,9 @@ function paint() {
   if (mode !== "class") {
     const arr = mode === "z" ? raw.z : raw.intensity;
     const sample = Array.from(arr.subarray(0, Math.min(n, 200000))).sort((a, b) => a - b);  // 2–98 % stretch
-    lo = sample[Math.floor(sample.length * 0.02)]; hi = sample[Math.floor(sample.length * 0.98)] || lo + 1;
+    lo = sample[Math.floor(sample.length * 0.02)]; hi = sample[Math.floor(sample.length * 0.98)];
+    if (!Number.isFinite(lo)) lo = 0;  // no points sampled
+    if (!(hi > lo)) hi = lo + 1;  // a flat stretch (one height, one intensity) would divide by zero: ramp(NaN) throws
   }
   for (let i = 0; i < n; i++) {
     const rgb = mode === "class" ? (CLASS_RGB[raw.class[i]] || [0.8, 0.8, 0.8])
@@ -460,7 +488,7 @@ $("colour").addEventListener("change", paint);
     $("posture").textContent = health.read_only ? "read-only" : "processing enabled";
     const { jobs } = await (await api("/jobs")).json();
     const sel = $("job");
-    sel.innerHTML = jobs.map((j) => `<option value="${esc(j.job_id)}">${esc(j.job_id)}</option>`).join("");
+    sel.replaceChildren(...jobs.map((j) => new Option(j.job_id, j.job_id)));
     if (!jobs.length) { $("info").textContent = "No jobs yet — run `argus-survey run …` first."; return; }
     const want = params.get("job");
     sel.value = jobs.some((j) => j.job_id === want) ? want : jobs[0].job_id;

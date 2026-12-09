@@ -91,6 +91,15 @@ MEDIA = {
 }
 
 
+# Products are shown inline from the API's origin (the report, the profile SVG). Their generators escape every name a
+# client sent, and the sandbox keeps a slip from becoming script that runs as this origin: no scripts, an opaque
+# origin, nothing fetched. The report needs only its inline CSS and data: images.
+PRODUCT_HEADERS = {
+    "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
 def _refuse(allow_process: bool):  # noqa: ANN202 - argus_cortex Refuse
     def refuse(scope, headers) -> str | None:  # noqa: ANN001 - starlette Scope / Headers
         return None if allow_process else PROCESS_REFUSAL
@@ -247,7 +256,13 @@ def create_app(
         disposition = (
             "inline" if path.suffix.lower() in {".html", ".svg", ".json", ".geojson", ".csv"} else "attachment"
         )
-        return FileResponse(path, media_type=media, filename=path.name, content_disposition_type=disposition)
+        return FileResponse(
+            path,
+            media_type=media,
+            filename=path.name,
+            content_disposition_type=disposition,
+            headers=PRODUCT_HEADERS,
+        )
 
     # ── processing (SSE) ──
     def steps() -> dict[str, tuple[type[BaseModel], Callable[[Job, Any], Any], bool]]:
