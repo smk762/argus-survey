@@ -353,6 +353,22 @@ def test_the_cooldown_guard_finds_default_days_among_other_keys() -> None:
     assert dependabot_without_cooldown(text) == ["docker"]  # docker's default-days is outside its cooldown block
 
 
+def test_the_cooldown_guard_reads_a_cooldown_that_starts_its_entry() -> None:
+    """`- cooldown:` as an entry's first key: its block is indented past the dash, not past the key's own column."""
+    text = """updates:
+  - cooldown:
+      default-days: 7
+    package-ecosystem: pip
+  - cooldown:
+      default-days: 2
+    package-ecosystem: docker
+  - cooldown:
+    default-days: 7
+    package-ecosystem: npm
+"""
+    assert dependabot_without_cooldown(text) == ["docker", "npm"]  # npm's default-days is a sibling, not inside
+
+
 class _ExternalTags(HTMLParser):
     """Each <link href> / <script src> that loads from another origin, with its parsed attributes."""
 

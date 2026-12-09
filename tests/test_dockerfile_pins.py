@@ -89,3 +89,50 @@ DOWNLOAD, CHECK, UNPACK = GOOD.splitlines()
 def test_the_pin_guard_reads_commands_not_text(script: str, problem: str) -> None:
     assert unverified_download_problems(GOOD, SHA, "/tmp/x.tar.bz2") == []
     assert any(problem in p for p in unverified_download_problems(script, SHA, "/tmp/x.tar.bz2"))
+
+
+LOCK = DOCKERFILE.parent / "env" / "geo-linux-64.lock"
+LOCK_LINE = re.compile(
+    r"https://conda\.anaconda\.org/conda-forge/(?:linux-64|noarch)/[^\s#]+\.(?:conda|tar\.bz2)#sha256:[0-9a-f]{64}"
+)
+
+
+def lock_problems(lock: str) -> list[str]:
+    """Lines of an explicit conda lock that aren't a conda-forge package pinned by a well-formed sha256.
+
+    micromamba checks a `#sha256:<hex>` fragment, but installs a package unchecked when the fragment is malformed
+    (`#sha256:null`), and an md5 fragment is a collision-broken hash.
+    """
+    lines = [line.strip() for line in lock.splitlines() if line.strip() and not line.startswith("#")]
+    if not lines or lines[0] != "@EXPLICIT":
+        return ["the lock doesn't start with @EXPLICIT"]
+    return [line for line in lines[1:] if not LOCK_LINE.fullmatch(line)]
+
+
+def test_every_locked_package_is_pinned_by_sha256() -> None:
+    lock = LOCK.read_text(encoding="utf-8")
+    assert lock.count("\nhttps://") > 100, "the lock lists the geo stack"
+    assert lock_problems(lock) == []
+
+
+def test_the_lock_script_writes_sha256_pins() -> None:
+    lock_sh = code(LOCK_SH.read_text(encoding="utf-8"))
+    assert "--explicit --no-md5" in lock_sh and "--md5" not in lock_sh.replace("--no-md5", "")
+    assert re.search(r'echo "\$url#sha256:\$sha"', lock_sh), "lock.sh doesn't pin each package by its sha256"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "https://conda.anaconda.org/conda-forge/linux-64/x-1-0.conda#d904c7ddd95e026254b4b80808ee9e12",  # md5
+        "https://conda.anaconda.org/conda-forge/linux-64/x-1-0.conda#sha256:null",  # installs unchecked
+        "https://conda.anaconda.org/conda-forge/linux-64/x-1-0.conda#sha256:" + "a" * 63,
+        "https://conda.anaconda.org/conda-forge/linux-64/x-1-0.conda",  # no hash
+        "https://example.org/conda-forge/linux-64/x-1-0.conda#sha256:" + "a" * 64,  # another host
+        "http://conda.anaconda.org/conda-forge/linux-64/x-1-0.conda#sha256:" + "a" * 64,  # not https
+    ],
+)
+def test_the_lock_guard_refuses_weak_pins(line: str) -> None:
+    good = "https://conda.anaconda.org/conda-forge/noarch/y-2-0.tar.bz2#sha256:" + "b" * 64
+    assert lock_problems(f"# header\n@EXPLICIT\n{good}\n") == []
+    assert lock_problems(f"@EXPLICIT\n{good}\n{line}\n") == [line]

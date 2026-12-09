@@ -19,6 +19,12 @@ All notable changes to this project are documented here. The format follows
   types from it (`npm run wire:local`, or `wire:pull` after the tag).
 
 ### Security
+- **The conda lock pins every package by sha256.** `env/geo-linux-64.lock` carried md5 fragments only (collision-broken).
+  `env/lock.sh` now writes `#sha256:` for each package, hashed from the archive micromamba downloaded and checked, and
+  cross-checked against the channel's sha256 when it publishes one; `env/lock.sh --rehash` re-pins the current lock
+  without re-resolving. The lock is regenerated that way: the same 199 packages in the same order, 198 of them
+  matching anaconda.org's published sha256 (it publishes none for libcrc32c 1.1.2, which matches the old md5).
+  micromamba installs a malformed fragment (`#sha256:null`) unchecked, so `test_dockerfile_pins` checks each line's form.
 - **Products open sandboxed.** HTML and SVG products (the report, the profile SVG) open inline from the API's origin;
   every product response now carries `Content-Security-Policy: sandbox; default-src 'none'` (inline CSS and data:
   images allowed) and `nosniff`, so markup that slipped past the generators' escaping can't run script as that origin.
@@ -39,7 +45,8 @@ All notable changes to this project are documented here. The format follows
   `micromamba env export` fails the script instead of leaving a truncated `geo-linux-64.lock`.
 - **Tests:** the micromamba pin guard reads commands, not text (a commented-out check, a hash only mentioned, or a pipe
   into any tar no longer passes); the dependabot guard finds `updates:` on the first line and `default-days` among a
-  cooldown's other keys; the changelog guard flags a version with no category heading.
+  cooldown's other keys, including a `- cooldown:` that starts its entry; the changelog guard flags a version with
+  no category heading.
 - **Wire docs:** `ZoneVolume` no longer says all its values are positive: `net_m3` and `ground_net_m3` are signed.
 - **Release:** a re-run after `publish-image` or `github-release` failed gets past PyPI (`skip-existing: true` on both
   publish steps), so the GitHub Release for that tag is still created; before, PyPI's "file already exists" failed
