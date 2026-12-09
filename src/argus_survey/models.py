@@ -450,7 +450,11 @@ class ContoursReport(_Model):
 
 
 class ZoneVolume(_Model):
-    """Volumes between an upper and a lower surface over one polygon (all positive numbers)."""
+    """Volumes between an upper and a lower surface over one polygon.
+
+    Areas and the above/below volumes are non-negative; ``net_m3`` and ``ground_net_m3`` are signed (above − below),
+    as in ``VolumeReport.sign_convention``.
+    """
 
     name: str
     area_m2: float  # polygon area as covered by the grid (fractional cells)
