@@ -1,6 +1,6 @@
 # HTTP API
 
-`argus-survey serve` (or `make up`) starts the API and viewer on **:8107**. It runs the same steps as the CLI
+`argus-survey serve` (or `make up`) starts the API on **:8107**. It runs the same steps as the CLI
 and writes the same `job.json`. The request bodies, `HealthInfo`, the SSE payloads and `job.json` are all
 defined in one JSON Schema,
 [`schema/survey-wire.schema.json`](https://github.com/smk762/argus-survey/blob/dev/schema/survey-wire.schema.json)
@@ -37,7 +37,7 @@ Clients never send filesystem paths:
 | `GET /jobs/{id}/web/{kind}` | a map view: a raster gives `RasterView` (`{kind, png, url, coordinates, range, ramp}`, lon/lat corners), a vector gives WGS 84 GeoJSON |
 | `GET /jobs/{id}/web/{kind}/image` | the raster map view's EPSG:3857 PNG |
 | `POST /jobs/{id}/{step}` | run a step, streamed as Server-Sent Events |
-| `GET /viewer` (`/` redirects) | the viewer |
+| `GET /` | redirects to `/docs`, the OpenAPI reference. Survey serves no pages; its UI is argus-sightline |
 
 ## Request bodies
 

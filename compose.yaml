@@ -1,10 +1,10 @@
-# argus-survey in Docker: the CLI, the API + viewer, and the test suite from one image.
+# argus-survey in Docker: the CLI, the API, and the test suite from one image.
 #
 #   cp .env.example .env                                  # then edit paths, UID/GID, flags
 #   docker compose build
 #   docker compose run --rm survey doctor                 # any CLI command: `survey` is argus-survey
 #   docker compose run --rm survey run /data/in/site.laz --job site1 --res 0.5 --interval 0.5
-#   docker compose up -d serve                            # API + viewer on http://127.0.0.1:8107
+#   docker compose up -d serve                            # the API on http://127.0.0.1:8107
 #   docker compose --profile test run --rm test           # the suite against real PDAL/GDAL/PROJ
 #
 # Paths given to the CLI are container paths: point clouds and vectors under /data/in

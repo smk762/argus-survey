@@ -9,8 +9,8 @@
 >   `gdal_calc.py` and `gdallocationinfo` are replaced by the unified `gdal raster calc` / `pixel-info` CLI.
 > - **§4 and §6.7 Accuracy**: ASPRS Edition 2 reports RMSE only, with no 95 % figure (that was Edition 1);
 >   at least 30 check points are required (not "flag if n < 20").
-> - **§4 and §7 Viewer**: served by the API from `src/argus_survey/server/static/viewer.html` at `/viewer`;
->   `examples/viewer.html` only links to it.
+> - **§4 and §7 Viewer**: retired. argus-sightline is survey's UI and the API serves no pages (ADR-0001,
+>   docs/adr/0001-retire-the-built-in-viewer.md). Until then it was served at `/viewer`.
 
 You are building a new package in this folder from scratch. Read this whole file before you start. It is the spec, the build order and the definition of done. Where it says *verify*, check the fact against the installed tool before you rely on it; don't trust this file over `pdal --drivers` or `projinfo`.
 

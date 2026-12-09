@@ -135,9 +135,12 @@ def test_profile_refuses_a_line_of_one_repeated_position(roots) -> None:  # type
         assert events[-1][0] == "error" and "two distinct positions" in events[-1][1]["message"], coords
 
 
-def test_viewer_is_served(roots) -> None:  # type: ignore[no-untyped-def]
-    r = client(roots, False).get("/viewer")
-    assert r.status_code == 200 and "<html" in r.text.lower()
+def test_the_viewer_is_retired_for_sightline(roots) -> None:  # type: ignore[no-untyped-def]
+    """No page of survey's own (argus-sightline is its UI): / points at the API reference, /viewer is gone."""
+    c = client(roots, False)
+    assert c.get("/viewer").status_code == 404
+    root = c.get("/", follow_redirects=False)
+    assert root.status_code in {302, 307} and root.headers["location"] == "/docs"
 
 
 @pytest.mark.parametrize(

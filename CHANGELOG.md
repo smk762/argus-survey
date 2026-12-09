@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Removed
+- **The built-in viewer** (`/viewer`, `server/static/viewer.html`). argus-sightline is survey's UI: it has the map
+  views, the COPC point view and the steps (ADR-0001, `docs/adr/0001-retire-the-built-in-viewer.md`). `/` now
+  redirects to `/docs`; the map-view routes (`/jobs/{id}/web/{kind}`) stay, as sightline uses them. The viewer's
+  INVARIANTS rows (CDN integrity, module pins, HTML sinks) are replaced by one: the service serves no HTML page
+  (`test_rules::test_the_service_serves_no_pages`). The README screenshot of the viewer is removed.
+
 ### Changed
 - **compose no longer mounts the suite settings file.** `survey` and `serve` drop the `/etc/argus` mount and `group_add: ["8120"]` added in 0.3.0. Survey reads its settings from its own environment only (no peer URL, GPU broker or store), and `suite.env` holds other services' credentials, which a container that runs steps without authentication shouldn't be able to read. Nothing changes for a host that sets survey's variables in `.env`. A host that put `SURVEY_*` values only in `suite.env` was never read, since survey doesn't call `settings.apply()`.
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.

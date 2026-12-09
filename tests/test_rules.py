@@ -2,17 +2,11 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
-import hashlib
-import json
 import re
 import shutil
 import subprocess
 import tomllib
-from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import pytest
 
@@ -316,207 +310,26 @@ updates:
     assert dependabot_without_cooldown(text) == ["pip", "docker"]
 
 
-class _ExternalTags(HTMLParser):
-    """Each <link href> / <script src> that loads from another origin, with its parsed attributes."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.tags: list[dict[str, str | None]] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        a = dict(attrs)
-        url = a.get("href" if tag == "link" else "src") if tag in {"link", "script"} else None
-        if url and is_external(url):
-            self.tags.append(a)
+# Survey is a service: its UI is argus-sightline (docs/adr/0001-retire-the-built-in-viewer.md). The API answers with
+# JSON, SSE and product files; the only HTML it returns is a product (report.html, served sandboxed) or FastAPI's /docs.
+PAGE = re.compile(r"\bHTMLResponse\b|\bStaticFiles\b|\bJinja2Templates\b")
 
 
-def is_external(url: str) -> bool:
-    """Whether a browser would load *url* from somewhere other than the page's own origin.
-
-    Browsers trim surrounding whitespace and drop tabs and newlines inside a URL before parsing it, so
-    ``" https://cdn/x"`` and ``"//cdn/x"`` (protocol-relative) both load from cdn; so does any other scheme.
-    """
-    parts = urlsplit(re.sub(r"[\t\n\r]", "", url.strip(" \t\n\r\f")))
-    return bool(parts.scheme or parts.netloc)
+def served_pages(src: Path) -> list[str]:
+    """HTML pages the package would serve: a page file in the package, or a route that answers with one."""
+    pages = [str(p.relative_to(src)) for p in src.rglob("*") if p.suffix.lower() in {".html", ".htm"}]
+    for py in src.rglob("*.py"):
+        pages += [f"{py.relative_to(src)}: {m.group(0)}" for m in PAGE.finditer(py.read_text(encoding="utf-8"))]
+    return pages
 
 
-SRI_BYTES = {"384": 48, "512": 64}
+def test_the_service_serves_no_pages() -> None:
+    assert served_pages(ROOT / "src") == []
 
 
-def sri_problems(html: str) -> tuple[int, list[str]]:
-    """How many external tags there are, and those whose integrity isn't a real SHA-384/512 digest or lack crossorigin."""
-    parser = _ExternalTags()
-    parser.feed(html)
-    bad = []
-    for a in parser.tags:
-        m = re.fullmatch(r"sha(384|512)-([A-Za-z0-9+/]+={0,2})", a.get("integrity") or "")
-        try:
-            ok = bool(m) and len(base64.b64decode(m.group(2), validate=True)) == SRI_BYTES[m.group(1)]  # type: ignore[union-attr]
-        except binascii.Error:
-            ok = False
-        if not ok or "crossorigin" not in a:
-            bad.append(str(a.get("href") or a.get("src")))
-    return len(parser.tags), bad
-
-
-def test_viewer_cdn_tags_carry_subresource_integrity() -> None:
-    """The viewer's CDN stylesheet and scripts are hash-pinned: a tampered CDN file is refused by the browser.
-
-    This checks each pin is a well-formed SHA-384/512 digest; that it matches the file is the browser's check at load
-    time (a stale hash blocks the library and the viewer visibly fails), since the unit tests don't use the network.
-    """
-    html = (ROOT / "src" / "argus_survey" / "server" / "static" / "viewer.html").read_text(encoding="utf-8")
-    found, bad = sri_problems(html)
-    assert found, "found no CDN tags in viewer.html; did the parser break?"
-    assert not bad, f"CDN tags without a valid integrity digest + crossorigin: {bad}"
-
-
-def test_the_sri_guard_parses_attributes() -> None:
-    good = "sha384-" + base64.b64encode(hashlib.sha384(b"x").digest()).decode()
-    html = f"""
-    <link rel="stylesheet" href="https://cdn.example/ok.css" integrity="{good}" crossorigin="anonymous">
-    <script src='https://cdn.example/single.js'></script>
-    <script src=https://cdn.example/bare.js></script>
-    <script src="https://cdn.example/short.js" integrity="sha384-AAAA" crossorigin="anonymous"></script>
-    <script src="https://cdn.example/data.js" data-integrity="{good}" data-crossorigin="anonymous"></script>
-    <script src="https://cdn.example/nocors.js" integrity="{good}"></script>
-    <script src="/local.js"></script>
-    <script src="//cdn.example/protocol-relative.js"></script>
-    <script src="  https://cdn.example/padded.js"></script>
-    <link rel="stylesheet" href="ht	tps://cdn.example/tabbed.css">
-    <script src="./also-local.js"></script>
-    """
-    assert sri_problems(html) == (
-        9,
-        [
-            "https://cdn.example/single.js",
-            "https://cdn.example/bare.js",
-            "https://cdn.example/short.js",
-            "https://cdn.example/data.js",
-            "https://cdn.example/nocors.js",
-            "//cdn.example/protocol-relative.js",
-            "  https://cdn.example/padded.js",
-            "ht\ttps://cdn.example/tabbed.css",
-        ],
-    )
-
-
-VIEWER = ROOT / "src" / "argus_survey" / "server" / "static" / "viewer.html"
-
-# Every way a script can hand a string to the HTML parser. The viewer builds its DOM from elements and textContent,
-# so any of these is a regression, whatever the string is named: a check on variable names can't tell a safe value
-# from an alias of ?api= or a job id.
-HTML_SINK = re.compile(
-    r"\.(?:inner|outer)HTML\b|\binsertAdjacentHTML\b|\bdocument\.write(?:ln)?\b|\bcreateContextualFragment\b"
-    r"|\bparseFromString\b|\bsrcdoc\b|\bsetHTMLUnsafe\b"
-)
-
-
-def module_script(html: str) -> str:
-    """The viewer's ``<script type="module">`` body: the code, not the page's prose."""
-    m = re.search(r'<script type="module">(.*?)</script>', html, re.S)
-    assert m, "viewer.html has no module script"
-    return m.group(1)
-
-
-def test_viewer_never_parses_strings_as_html() -> None:
-    """`?api=`, job ids, zone names and CRS strings are text: no HTML sink, so none can become markup (DOM XSS)."""
-    html = VIEWER.read_text(encoding="utf-8")
-    sinks = [m.group(0) for m in HTML_SINK.finditer(module_script(html))]
-    assert not sinks, f"viewer.html parses strings as HTML: {sinks}"
-    assert re.search(r"u\.protocol === \"http:\" \|\| u\.protocol === \"https:\"", html), (
-        "?api= isn't limited to http(s)"
-    )
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "el.innerHTML = `<b>${base}</b>`;",
-        "el.innerHTML += x;",
-        "row.outerHTML = s;",
-        'box.insertAdjacentHTML("beforeend", s);',
-        "document.write(s);",
-        "document.writeln(s);",
-        "range.createContextualFragment(s);",
-        'new DOMParser().parseFromString(s, "text/html");',
-        "frame.srcdoc = s;",
-        "el.setHTMLUnsafe(s);",
-    ],
-)
-def test_the_html_sink_guard_sees_every_sink(line: str) -> None:
-    assert HTML_SINK.search(line)
-    assert not HTML_SINK.search("el.textContent = s; el.replaceChildren(node); new Option(id, id);")
-
-
-SRI = re.compile(r"sha(384|512)-([A-Za-z0-9+/]+={0,2})")
-
-
-def is_digest(value: str) -> bool:
-    m = SRI.fullmatch(value or "")
-    try:
-        return bool(m) and len(base64.b64decode(m.group(2), validate=True)) == SRI_BYTES[m.group(1)]  # type: ignore[union-attr]
-    except binascii.Error:
-        return False
-
-
-def unpinned_modules(html: str) -> list[str]:
-    """Modules the viewer imports, and binaries it fetches, from another origin without an integrity pin.
-
-    Module scripts can't carry an ``integrity`` attribute, so the import map's ``integrity`` table pins them; the
-    laz-perf wasm is fetched with ``fetch(url, {integrity})``. What the CDN modules import themselves can't be read
-    offline; the import map lists those too, and must pin every URL it lists.
-    """
-    m = re.search(r'<script type="importmap">(.*?)</script>', html, re.S)
-    if not m:
-        return ["(no import map)"]
-    imap = json.loads(m.group(1))
-    imports, pins = imap.get("imports", {}), imap.get("integrity", {})
-    code = module_script(html)
-    targets = []
-    for spec in re.findall(r"""^\s*import\b[^;]*?\bfrom\s+["']([^"']+)["']""", code, re.M):
-        if spec in imports:
-            targets.append(imports[spec])
-        else:
-            prefix = max((k for k in imports if k.endswith("/") and spec.startswith(k)), key=len, default=None)
-            targets.append(imports[prefix] + spec[len(prefix) :] if prefix else spec)
-    targets += [u for u in imports.values() if not u.endswith("/")]
-    bad = [u for u in dict.fromkeys(targets) if is_external(u) and not is_digest(pins.get(u, ""))]
-    bad += [u for u, v in pins.items() if not is_digest(v)]
-    wasm = re.findall(r'\{\s*url:\s*"([^"]+)",\s*integrity:\s*"([^"]+)"\s*\}', code)
-    bad += [u for u, v in wasm if not is_digest(v)]
-    if "locateFile" in code or not re.search(r"fetch\(url,\s*\{\s*integrity\s*\}\)", code):
-        bad.append("(laz-perf wasm not fetched with its integrity)")
-    pinned = set(pins) | {u for u, _ in wasm}
-    bad += [u for u in re.findall(r'"(https://[^"]+)"', code) if u not in pinned]
-    return bad
-
-
-def test_viewer_modules_and_wasm_are_hash_pinned() -> None:
-    """A tampered CDN module or wasm would run as the API's origin; the browser refuses bytes that miss the pin."""
-    html = VIEWER.read_text(encoding="utf-8")
-    assert unpinned_modules(html) == []
-    pins = json.loads(re.search(r'<script type="importmap">(.*?)</script>', html, re.S).group(1))["integrity"]  # type: ignore[union-attr]
-    # what the CDN modules import in turn: three.module.js → three.core.js; copc → cross-fetch, laz-perf/+esm
-    for dep in ("three@0.186.1/build/three.core.js", "cross-fetch@4.1.0/+esm", "laz-perf@0.0.7/+esm"):
-        assert f"https://cdn.jsdelivr.net/npm/{dep}" in pins, dep
-
-
-def test_the_module_pin_guard_reads_the_import_map() -> None:
-    good = "sha384-" + base64.b64encode(hashlib.sha384(b"x").digest()).decode()
-    page = """<script type="importmap">{"imports": {"a": "https://cdn.example/a.js", "b/": "https://cdn.example/b/",
-      "local": "/static/l.js"}, "integrity": {"https://cdn.example/a.js": "%s", "https://cdn.example/b/x.js": "%s"}}
-    </script><script type="module">
-    import { A } from "a";
-    import { X } from "b/x.js";
-    import { Y } from "b/y.js";
-    import { L } from "local";
-    const W = { url: "https://cdn.example/w.wasm", integrity: "%s" };
-    const r = await fetch(url, { integrity });
-    const stray = "https://cdn.example/stray.js";
-    </script>"""
-    assert unpinned_modules(page % (good, good, good)) == ["https://cdn.example/b/y.js", "https://cdn.example/stray.js"]
-    assert "https://cdn.example/w.wasm" in unpinned_modules(page % (good, good, "sha384-AAAA"))
-    assert "(laz-perf wasm not fetched with its integrity)" in unpinned_modules(
-        (page % (good, good, good)).replace("fetch(url, { integrity })", "fetch(url)")
-    )
+def test_the_page_guard_sees_files_and_routes(tmp_path: Path) -> None:
+    (tmp_path / "pkg" / "static").mkdir(parents=True)
+    (tmp_path / "pkg" / "static" / "viewer.html").write_text("<!doctype html>", encoding="utf-8")
+    (tmp_path / "pkg" / "app.py").write_text("return HTMLResponse(page)\napp.mount('/s', StaticFiles(directory=d))\n")
+    (tmp_path / "pkg" / "report.py").write_text('out = "<!doctype html>"  # a product, written to a file\n')
+    assert served_pages(tmp_path) == ["pkg/static/viewer.html", "pkg/app.py: HTMLResponse", "pkg/app.py: StaticFiles"]
