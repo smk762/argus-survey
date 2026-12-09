@@ -19,6 +19,12 @@ All notable changes to this project are documented here. The format follows
   types from it (`npm run wire:local`, or `wire:pull` after the tag).
 
 ### Security
+- **The API names files under its roots, not the host's layout.** `GET /jobs/{id}` and every SSE frame rewrite the
+  data root to `$SURVEY_DATA_DIR` and the jobs root to `$SURVEY_JOBS_DIR`, in `inputs[].path`, recorded argv, PDAL
+  pipelines and error messages alike. `job.json` on disk keeps every path exact: it is the provenance record.
+  **Wire:** `inputs[].path` is `$SURVEY_DATA_DIR/…` over the API when the file is under the data root (described
+  in the regenerated schema; no field changes). argus-sightline shows only the file name, so nothing changes there.
+  `report.html` is a product and keeps its command log exact.
 - **The conda lock pins every package by sha256.** `env/geo-linux-64.lock` carried md5 fragments only (collision-broken).
   `env/lock.sh` now writes `#sha256:` for each package, hashed from the archive micromamba downloaded and checked, and
   cross-checked against the channel's sha256 when it publishes one; `env/lock.sh --rehash` re-pins the current lock
