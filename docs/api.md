@@ -32,7 +32,7 @@ Clients never send filesystem paths:
 | `GET /doctor` | the toolchain report, as `argus-survey doctor`, plus `ok` |
 | `GET /inputs` | `{points, vectors, rasters, tables}`: names under `SURVEY_DATA_DIR`, by file type |
 | `GET /jobs` | `{jobs: [JobDigest]}` |
-| `GET /jobs/{id}` | the sidecar (`job.json`); see [Provenance](provenance.md) |
+| `GET /jobs/{id}` | the sidecar (`job.json`); see [Provenance](provenance.md). Paths under the host's data and jobs roots read `$SURVEY_DATA_DIR/…` and `$SURVEY_JOBS_DIR/…`, in `inputs`, recorded argv and pipelines alike (SSE frames too); `job.json` on disk keeps them exact |
 | `GET /jobs/{id}/{kind}` | a product by kind (`copc`, `dtm`, `report`, …), with HTTP Range (`206`), so COPC readers stream it. `404` if the job has no such product, `410` if it is recorded but missing on disk |
 | `GET /jobs/{id}/web/{kind}` | a map view: a raster gives `RasterView` (`{kind, png, url, coordinates, range, ramp}`, lon/lat corners), a vector gives WGS 84 GeoJSON |
 | `GET /jobs/{id}/web/{kind}/image` | the raster map view's EPSG:3857 PNG |

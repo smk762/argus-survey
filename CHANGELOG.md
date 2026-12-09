@@ -17,6 +17,12 @@ All notable changes to this project are documented here. The format follows
   regenerate its types.
 
 ### Security
+- **The API names files under its roots, not the host's layout.** `GET /jobs/{id}` and every SSE frame rewrite the
+  data root to `$SURVEY_DATA_DIR` and the jobs root to `$SURVEY_JOBS_DIR`, in `inputs[].path`, recorded argv, PDAL
+  pipelines and error messages alike. `job.json` on disk keeps every path exact: it is the provenance record.
+  **Wire:** `inputs[].path` is `$SURVEY_DATA_DIR/…` over the API when the file is under the data root (described
+  in the regenerated schema; no field changes). argus-sightline shows only the file name, so nothing changes there.
+  `report.html` is a product and keeps its command log exact.
 - **Products open sandboxed.** HTML and SVG products (the report, the profile SVG) open inline from the API's origin;
   every product response now carries `Content-Security-Policy: sandbox; default-src 'none'` (inline CSS and data:
   images allowed) and `nosniff`, so markup that slipped past the generators' escaping can't run script as that origin.
