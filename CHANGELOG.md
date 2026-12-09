@@ -13,8 +13,10 @@ All notable changes to this project are documented here. The format follows
   `models.utcnow()` is gone: jobs, tools, the report and `JobSidecar`'s timestamps use argus-cortex's `utc_now()`,
   the same aware-UTC `datetime`, so `job.json` and the wire schema are unchanged (#87).
 - **Wire:** the SSE `step` event's `state` can be `failed`: a (sub-)step whose body raised now sends a terminal frame
-  after its `start` (the stream's `error` event still follows). `job.json` is unchanged; argus-sightline should
-  regenerate its types.
+  after its `start` (the stream's `error` event still follows). `job.json` is unchanged; the committed
+  `schema/survey-wire.schema.json` is regenerated, its `step` event's `state` enum now `start|done|failed`
+  (`test_wire::test_committed_schema_is_current` holds it to the models), so argus-sightline should regenerate its
+  types from it (`npm run wire:local`, or `wire:pull` after the tag).
 
 ### Security
 - **The API names files under its roots, not the host's layout.** `GET /jobs/{id}` and every SSE frame rewrite the
@@ -23,6 +25,12 @@ All notable changes to this project are documented here. The format follows
   **Wire:** `inputs[].path` is `$SURVEY_DATA_DIR/…` over the API when the file is under the data root (described
   in the regenerated schema; no field changes). argus-sightline shows only the file name, so nothing changes there.
   `report.html` is a product and keeps its command log exact.
+- **The conda lock pins every package by sha256.** `env/geo-linux-64.lock` carried md5 fragments only (collision-broken).
+  `env/lock.sh` now writes `#sha256:` for each package, hashed from the archive micromamba downloaded and checked, and
+  cross-checked against the channel's sha256 when it publishes one; `env/lock.sh --rehash` re-pins the current lock
+  without re-resolving. The lock is regenerated that way: the same 199 packages in the same order, 198 of them
+  matching anaconda.org's published sha256 (it publishes none for libcrc32c 1.1.2, which matches the old md5).
+  micromamba installs a malformed fragment (`#sha256:null`) unchecked, so `test_dockerfile_pins` checks each line's form.
 - **Products open sandboxed.** HTML and SVG products (the report, the profile SVG) open inline from the API's origin;
   every product response now carries `Content-Security-Policy: sandbox; default-src 'none'` (inline CSS and data:
   images allowed) and `nosniff`, so markup that slipped past the generators' escaping can't run script as that origin.
@@ -36,6 +44,16 @@ All notable changes to this project are documented here. The format follows
   `test_rules` treats protocol-relative (`//cdn/x`) and whitespace-padded URLs as external when checking SRI.
 
 ### Fixed
+- **Server:** a step whose worker thread can't start (thread exhaustion) frees its job, which answered 409 "already
+  processing" until a restart. Parallel tiles' SSE `command` frames are sent in `index` order.
+- **Volume:** `difference_bands.tif` is removed when `gdal raster calc` itself fails part-way, too.
+- **Lock:** `env/lock.sh` runs with `pipefail` and writes a temp file it moves into place, so a failed
+  `micromamba env export` fails the script instead of leaving a truncated `geo-linux-64.lock`.
+- **Tests:** the micromamba pin guard reads commands, not text (a commented-out check, a hash only mentioned, or a pipe
+  into any tar no longer passes); the dependabot guard finds `updates:` on the first line and `default-days` among a
+  cooldown's other keys, including a `- cooldown:` that starts its entry; the changelog guard flags a version with
+  no category heading.
+- **Wire docs:** `ZoneVolume` no longer says all its values are positive: `net_m3` and `ground_net_m3` are signed.
 - **Release:** a re-run after `publish-image` or `github-release` failed gets past PyPI (`skip-existing: true` on both
   publish steps), so the GitHub Release for that tag is still created; before, PyPI's "file already exists" failed
   `publish-pypi` and skipped it. `release.yml` is read-only at the top level: `id-token: write` moves to the two
@@ -120,7 +138,7 @@ From the ai-code-auditor sweep (73 findings fixed, 12 closed as not applicable):
 - Smaller fixes: DoD figure saturation scales with the LoD; web overlays are capped on the longer side and small rasters are not upscaled; `grid.snap` never puts the origin above the minimum; north-up checks refuse flipped rasters; NaN/Inf nodata is read; ENVI byte order is taken from the header; `profile` keeps one sidecar entry matching its files; profile ticks always terminate.
 
 ### Changed
-- **Wire:** `res`, `interval` and `density_res` have a minimum of 0.01 m (API and CLI); `dsm_method` is `idw|max` and `chm_method` `max|radius`; `index` is ≥ 0. argus-sightline must regenerate its types.
+- **Breaking (wire):** requests 0.1.x accepted are refused (422 from the API, an error from the CLI): `res`, `interval` or `density_res` above 0 but below 0.01 m, or infinite/NaN; a `dsm_method` other than `idw|max` or a `chm_method` other than `max|radius` (any string passed before); a negative contour `index`. argus-sightline must regenerate its types.
 - **Job ids are checked by argus-cortex's `fs.safe_name`** (argus-cortex 0.8, ai-code-auditor#56): the same rule as before (start alphanumeric, then letters, digits, `.`, `_` or `-`), now matched against the whole string and capped at 128 characters. argus-cortex (pydantic-only without extras) is now a base dependency, pinned `>=0.8,<0.9`, as is the `server` extra's.
 
 ## [0.1.2] - 2026-11-14
