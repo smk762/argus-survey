@@ -140,6 +140,28 @@ def test_viewer_is_served(roots) -> None:  # type: ignore[no-untyped-def]
     assert r.status_code == 200 and "<html" in r.text.lower()
 
 
+@pytest.mark.parametrize(
+    ("kind", "name", "body"),
+    [
+        ("report", "report.html", "<!doctype html><p>pile <img src=x onerror=\"fetch('/jobs')\"></p>"),
+        ("profile_svg", "profile.svg", '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+    ],
+)
+def test_inline_products_are_sandboxed(roots, kind: str, name: str, body: str) -> None:  # type: ignore[no-untyped-def]
+    """HTML and SVG products open inline from the API's origin: a script in one must not run as that origin."""
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(roots[1]).open("j1", create=True)
+    job.path(name).write_text(body, encoding="utf-8")
+    job.add_product(kind, name, step="report")
+    r = client(roots, True).get(f"/jobs/j1/{kind}")
+    assert r.status_code == 200 and r.headers["content-disposition"].startswith("inline")
+    csp = [d.strip() for d in r.headers["content-security-policy"].split(";")]
+    assert "sandbox" in csp and "default-src 'none'" in csp  # no allow-scripts, no allow-same-origin
+    assert not any("script-src" in d or "allow-" in d for d in csp)
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
 def test_reads_never_change_the_sidecar(roots) -> None:  # type: ignore[no-untyped-def]
     """A GET serves or caches (map views go to .web/), but job.json is a record: reading it must not rewrite it."""
     from argus_survey.jobs import JobStore

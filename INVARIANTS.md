@@ -23,8 +23,12 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | JavaScript in `report.html` | `test_report::test_report_is_self_contained` (`tools`) |
 | PDAL, GDAL, rasterio, laspy, pyproj or fiona as Python packages | `test_rules::test_no_python_gis_bindings_in_the_lock`, `::test_no_pip_install_of_gis_bindings_in_the_image` |
 | `writers.copc` (it buffers the whole cloud; untwine builds the COPC) | `test_rules::test_no_banned_pdal_stages` |
+| A workflow (`.yml` or `.yaml`) whose top-level token can write (`write-all`, `read-all`, any `: write` scope) or is the repository default; a release re-run that fails on files already on PyPI | `test_rules::test_workflows_declare_least_privilege_permissions`, `::test_a_rerun_release_can_get_past_pypi` |
 | A GitHub Action or reusable workflow referenced by tag or branch, not a commit SHA, or a dependabot ecosystem without a 7-day cooldown | `test_rules::test_workflow_actions_are_pinned_to_commit_shas`, `::test_dependabot_waits_a_week_for_new_releases` |
 | A CDN `<script src>` or `<link href>` in the viewer without `integrity` + `crossorigin` (bump the hash with the version) | `test_rules::test_viewer_cdn_tags_carry_subresource_integrity` |
+| A CDN module or wasm in the viewer without its pin in the import map's `integrity` table or `fetch(url, {integrity})` (bump the hashes with the version) | `test_rules::test_viewer_modules_and_wasm_are_hash_pinned` |
+| An HTML sink in the viewer (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, …): API strings are text | `test_rules::test_viewer_never_parses_strings_as_html` |
+| An HTML or SVG product served without a CSP sandbox (it opens inline from the API's origin) | `test_server::test_inline_products_are_sandboxed` |
 | A binary file committed under `tests/` | `test_rules::test_no_binary_files_under_tests` |
 | Private IPs, home or server paths, or non-noreply emails in `README.md` or `docs/` | CI `docs-check` (argus-ci `docs-check.yml`, hygiene job) |
 | A stale `docs/cli.md`, or a lost heading that argus-sightline links to | `test_docs::test_cli_reference_is_current`, `::test_linked_headings_exist`; CI `docs-check` |
