@@ -149,17 +149,21 @@ class Job:
             save_sidecar(self.dir, self.sidecar)
 
     def sink(self, record: CommandRecord) -> None:
-        """The runner's command sink: append in run order and persist straight away (thread-safe)."""
+        """The runner's command sink: append in run order and persist straight away (thread-safe).
+
+        The event is sent under the lock too, so parallel tiles' ``command`` frames arrive in ``index`` order.
+        """
         with self._lock:
             self.sidecar.commands.append(record)
             self.save()
-            index = len(self.sidecar.commands)
-        self.emit(
-            "command",
-            CommandEvent(
-                index=index, step=record.step, tool=record.tool, seconds=record.seconds, returncode=record.returncode
-            ).model_dump(),
-        )
+            event = CommandEvent(
+                index=len(self.sidecar.commands),
+                step=record.step,
+                tool=record.tool,
+                seconds=record.seconds,
+                returncode=record.returncode,
+            )
+            self.emit("command", event.model_dump())
 
     def path(self, name: str) -> Path:
         return self.dir / name

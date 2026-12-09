@@ -1435,7 +1435,7 @@
     },
     "FileRef": {
       "additionalProperties": false,
-      "description": "A file pinned by digest. ``path`` is relative to the job dir for products, absolute for inputs.",
+      "description": "A file pinned by digest. ``path`` is relative to the job dir for products, absolute for inputs.\n\nOver the API (``GET /jobs/{id}``, SSE) the host's data and jobs roots read ``$SURVEY_DATA_DIR`` and\n``$SURVEY_JOBS_DIR``, in paths and in recorded argv alike; ``job.json`` on disk keeps them exact.",
       "properties": {
         "path": {
           "title": "Path",
@@ -1888,7 +1888,7 @@
     },
     "InputRecord": {
       "additionalProperties": false,
-      "description": "An input file, pinned. ``path`` is absolute.",
+      "description": "An input file, pinned. ``path`` is absolute in ``job.json``; over the API, ``$SURVEY_DATA_DIR/\u2026`` when the\nfile is under the data root.",
       "properties": {
         "path": {
           "title": "Path",
@@ -3447,7 +3447,7 @@
     },
     "ZoneVolume": {
       "additionalProperties": false,
-      "description": "Volumes between an upper and a lower surface over one polygon (all positive numbers).",
+      "description": "Volumes between an upper and a lower surface over one polygon.\n\nAreas and the above/below volumes are non-negative; ``net_m3`` and ``ground_net_m3`` are signed (above \u2212 below),\nas in ``VolumeReport.sign_convention``.",
       "properties": {
         "above_m3": {
           "title": "Above M3",

@@ -11,6 +11,7 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | A grid fetched mid-job (`PROJ_NETWORK` on for a child process) | `test_tools::test_run_forces_proj_network_off` |
 | A PDAL run that exits 0 after points failed to reproject, accepted as success | `test_tools::test_fatal_stderr_turns_exit_zero_into_failure` (ingest passes `TRANSFORM_FATAL`) |
 | An external command not in `job.json` (failed, missing or timed-out ones included), or run outside `tools.run` | `test_tools::test_run_failure_is_recorded_and_raised_with_stderr_tail`, `::test_run_missing_tool_is_recorded`, `::test_run_timeout_is_recorded_with_stderr`; ruff `TID251` bans `subprocess`, `os.system`, `os.popen` and asyncio subprocesses outside `tools.py` |
+| The host's data or jobs root in an API response (`GET /jobs/{id}`, SSE frames): they read `$SURVEY_DATA_DIR` / `$SURVEY_JOBS_DIR`, while `job.json` on disk stays exact | `test_server::test_the_api_names_files_under_the_roots_not_the_hosts_layout` |
 | A route that takes a filesystem path, an input outside `SURVEY_DATA_DIR`, or a job id outside `^[A-Za-z0-9][A-Za-z0-9._-]*$` | `test_server::test_path_fence`, `::test_ids_and_steps_validated`, `test_config::test_resolve_under_root_refuses_escape`, `::test_resolve_under_root_refuses_symlink_out`, `test_jobs::test_unsafe_ids` |
 | A CRS definition a tool would read as an option, a file or a URL (`@path`, a path, a URL, `+init=path:key`, or a `nadgrids`/`geoidgrids`/`grids`/`xy_grids`/`z_grids`/`file`/`model` value, WKT `PARAMETERFILE` or PROJJSON parameter file that isn't a bare grid name) | `test_crs_records::test_option_or_file_definitions_are_refused`, `::test_real_definitions_pass_the_check` |
 | A POST accepted without `SURVEY_ALLOW_PROCESS` | `test_server::test_process_routes_403_when_read_only` |
@@ -35,6 +36,6 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | An image whose runtime stage runs as root (no non-root last `USER`) | `test_rules::test_the_image_does_not_run_as_root`, `::test_the_user_guard_reads_stages` |
 | A file the image build downloads (micromamba, datum grids) used before its pinned hash is checked | `test_dockerfile_pins::test_micromamba_is_checked_before_it_is_unpacked`, `::test_the_lock_script_uses_the_same_pinned_micromamba`; the grids by `sha256sum -c env/proj-grids.sha256` |
 | A release tag without its `## [X.Y.Z]` CHANGELOG section | `release.yml` build job, before anything publishes |
-| A CHANGELOG version with a category heading twice | `test_changelog::test_each_version_has_each_category_once` |
+| A CHANGELOG version with a category heading twice | `test_changelog::test_each_version_lists_its_categories_once_each` |
 | Work on `main` that `dev` lacks, or a PR into `main` other than the release PR from `dev` | CI `branches` job |
 | A PR into `main` from a fork's own branch named `dev` passing as the release PR | `test_ci_branches::test_release_pr_gate_requires_this_repos_dev` |

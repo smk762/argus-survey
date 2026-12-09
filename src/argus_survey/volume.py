@@ -104,8 +104,8 @@ def difference_volumes(
         "isnodata(U) ? 1 : 1",  # 1 everywhere (GDAL rejects an expression naming no input; U − U is NaN on voids)
     ):
         argv += ["--calc", expr]
-    run(argv, step=step, sink=sink, env=rasters.NO_PAM)
-    try:  # the bands raster is six Float64 bands of the whole grid: never leave it behind
+    try:  # the bands raster is six Float64 bands of the whole grid: never leave it behind, even half-written
+        run(argv, step=step, sink=sink, env=rasters.NO_PAM)
         out = run(
             [
                 "gdal",

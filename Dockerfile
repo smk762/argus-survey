@@ -4,7 +4,7 @@
 #
 # PDAL is not packaged by Debian or Ubuntu (24.04 and 26.04 both lack it), so the
 # geospatial toolchain comes from conda-forge, installed from the explicit
-# lockfile env/geo-linux-64.lock (exact URLs + md5) — PDAL links the very
+# lockfile env/geo-linux-64.lock (exact URLs + sha256) — PDAL links the very
 # GDAL/PROJ whose CLIs the package calls. No Python GIS bindings anywhere: the
 # package only shells out to `pdal`, `gdal*` and `proj*` (CLAUDE.md, rule 6).
 #

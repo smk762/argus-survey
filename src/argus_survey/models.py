@@ -81,7 +81,11 @@ class DoctorReport(_Model):
 
 
 class FileRef(_Model):
-    """A file pinned by digest. ``path`` is relative to the job dir for products, absolute for inputs."""
+    """A file pinned by digest. ``path`` is relative to the job dir for products, absolute for inputs.
+
+    Over the API (``GET /jobs/{id}``, SSE) the host's data and jobs roots read ``$SURVEY_DATA_DIR`` and
+    ``$SURVEY_JOBS_DIR``, in paths and in recorded argv alike; ``job.json`` on disk keeps them exact.
+    """
 
     path: str
     sha256: str
@@ -180,7 +184,8 @@ class CloudSummary(_Model):
 
 
 class InputRecord(FileRef):
-    """An input file, pinned. ``path`` is absolute."""
+    """An input file, pinned. ``path`` is absolute in ``job.json``; over the API, ``$SURVEY_DATA_DIR/…`` when the
+    file is under the data root."""
 
     role: str = "points"
     summary: CloudSummary | None = None
@@ -450,7 +455,11 @@ class ContoursReport(_Model):
 
 
 class ZoneVolume(_Model):
-    """Volumes between an upper and a lower surface over one polygon (all positive numbers)."""
+    """Volumes between an upper and a lower surface over one polygon.
+
+    Areas and the above/below volumes are non-negative; ``net_m3`` and ``ground_net_m3`` are signed (above − below),
+    as in ``VolumeReport.sign_convention``.
+    """
 
     name: str
     area_m2: float  # polygon area as covered by the grid (fractional cells)

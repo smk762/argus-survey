@@ -269,9 +269,28 @@ def test_the_pin_guard_sees_tags_and_branches() -> None:
     ]
 
 
+def cooldown_days(entry: str) -> int | None:
+    """``default-days`` inside *entry*'s ``cooldown:`` block, whichever of the block's keys comes first."""
+    lines = entry.splitlines()
+    for i, line in enumerate(lines):
+        key = re.match(r"^([ \t-]*)cooldown:[ \t]*(?:#.*)?$", line)
+        if not key:
+            continue
+        for child in lines[i + 1 :]:
+            if not child.strip() or child.lstrip().startswith("#"):
+                continue
+            if len(child) - len(child.lstrip()) <= len(key.group(1)):
+                break  # the block ended
+            days = re.match(r"^\s*default-days:\s*(\d+)", child)
+            if days:
+                return int(days.group(1))
+    return None
+
+
 def dependabot_without_cooldown(text: str) -> list[str]:
     """The `updates:` entries without a cooldown of 7+ days, by ecosystem. An entry may start with any key."""
-    body = text.split("\nupdates:", 1)[1] if "\nupdates:" in text else ""
+    top = re.search(r"^updates:[ \t]*(?:#.*)?$", text, re.M)
+    body = text[top.end() :] if top else ""
     first = re.search(r"^([ \t]*)-\s", body, re.M)
     if not first:
         return ["(no updates entries)"]
@@ -280,8 +299,8 @@ def dependabot_without_cooldown(text: str) -> list[str]:
         if not entry.strip():
             continue
         eco = re.search(r"^[ \t-]*package-ecosystem:\s*(\S+)", entry, re.M)
-        days = re.search(r"^\s+cooldown:\s*\n\s+default-days:\s*(\d+)", entry, re.M)
-        if not (eco and days and int(days.group(1)) >= 7):
+        days = cooldown_days(entry)
+        if not (eco and days is not None and days >= 7):
             bad.append(eco.group(1) if eco else entry.strip().splitlines()[0])
     return bad
 
@@ -308,6 +327,40 @@ updates:
       default-days: 3
 """
     assert dependabot_without_cooldown(text) == ["pip", "docker"]
+
+
+def test_the_cooldown_guard_finds_default_days_among_other_keys() -> None:
+    """Dependabot doesn't order a cooldown's keys: `default-days` after a comment or another key still counts."""
+    text = """updates:
+  - package-ecosystem: pip
+    cooldown:
+      # a week for anything new
+      semver-major-days: 30
+      include: ["*"]
+      default-days: 7
+    directory: /
+  - package-ecosystem: docker
+    cooldown:
+      semver-major-days: 30
+    default-days: 7
+"""
+    assert dependabot_without_cooldown(text) == ["docker"]  # docker's default-days is outside its cooldown block
+
+
+def test_the_cooldown_guard_reads_a_cooldown_that_starts_its_entry() -> None:
+    """`- cooldown:` as an entry's first key: its block is indented past the dash, not past the key's own column."""
+    text = """updates:
+  - cooldown:
+      default-days: 7
+    package-ecosystem: pip
+  - cooldown:
+      default-days: 2
+    package-ecosystem: docker
+  - cooldown:
+    default-days: 7
+    package-ecosystem: npm
+"""
+    assert dependabot_without_cooldown(text) == ["docker", "npm"]  # npm's default-days is a sibling, not inside
 
 
 # Survey is a service: its UI is argus-sightline (docs/adr/0001-retire-the-built-in-viewer.md). The API answers with
