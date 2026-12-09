@@ -54,7 +54,7 @@ Module docstrings say what each file does. What they don't:
 
 ## Gotchas
 
-- The `serve` container runs the package installed in the image: `docker compose up -d --build serve` after changing the viewer or server.
+- The `serve` container runs the package installed in the image: `docker compose up -d --build serve` after changing the server.
 - Versioning is git-tag-derived (`hatch-vcs`); `_version.py` is generated. `structlog`, Pydantic v2, ruff line-length 120. Scaffolded from `argus-pkg-template`; CI is standalone (`.github/workflows/ci.yml`).
 - Publishing (GitHub repo, PyPI, GHCR) is the owner's (smk762) job — never do it from here. Ask before adding a pip dependency beyond pydantic/structlog/typer/rich/fastapi/uvicorn/argus-cortex, or any network fetch in the server.
 

@@ -12,7 +12,7 @@ Routes::
     GET  /jobs/{id}/web/{kind}/image     the map view PNG
     GET  /jobs/{id}/{kind}               a product by kind (copc, dtm, report, …), with HTTP Range (COPC streams)
     POST /jobs/{id}/{step}               run a step; Server-Sent Events: step / command / warning / done | error
-    GET  /                               the viewer
+    GET  /                               redirects to /docs (the OpenAPI reference)
 
 Read-only by default: every POST is refused (403) by the shared
 :class:`argus_cortex.server.WriteGuard` unless ``SURVEY_ALLOW_PROCESS`` is truthy, and
@@ -36,7 +36,7 @@ from typing import Any
 
 try:
     from fastapi import FastAPI, HTTPException
-    from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
+    from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-survey[server]") from exc
 
@@ -71,7 +71,6 @@ from argus_survey.models import (
 from argus_survey.tools import ToolError, versions
 
 PROCESS_REFUSAL = "processing is disabled on this host (set SURVEY_ALLOW_PROCESS=1 to enable POST /jobs/{id}/{step})"
-STATIC = Path(__file__).parent / "static"
 INPUT_KINDS = {
     "points": (".las", ".laz", ".e57"),
     "vectors": (".geojson", ".json", ".gpkg", ".shp", ".fgb"),
@@ -560,16 +559,9 @@ def create_app(
             stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         )
 
-    # ── viewer ──
+    # The service serves no pages: argus-sightline is survey's UI (docs/adr/0001-retire-the-built-in-viewer.md).
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
-        return RedirectResponse("/viewer")
-
-    @app.get("/viewer", include_in_schema=False)
-    def viewer() -> HTMLResponse:
-        page = STATIC / "viewer.html"
-        if not page.is_file():
-            raise HTTPException(404, "viewer not packaged")
-        return HTMLResponse(page.read_text(encoding="utf-8"))
+        return RedirectResponse("/docs")
 
     return app

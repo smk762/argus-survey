@@ -52,7 +52,7 @@ schema:  ## Regenerate schema/survey-wire.schema.json (the wire contract UIs cod
 docs:  ## Regenerate docs/cli.md (the CLI reference) from the Typer app
 	$(UV) run --no-sync python -m typer argus_survey.cli utils docs --name argus-survey --output docs/cli.md
 
-up:  ## Start the API + viewer on http://127.0.0.1:8107/viewer
+up:  ## Start the API on http://127.0.0.1:8107 (reference at /docs)
 	docker compose up -d --build serve
 
 down:  ## Stop the API

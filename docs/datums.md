@@ -67,8 +67,8 @@ assumed.
 - **No vertical datum**: heights are of unknown datum, so no surfaces, volumes, contours or accuracy were
   produced.
 
-Red marks a fact the reader must check before relying on the deliverable. The viewer shows the same red
-banner for an assumed datum.
+Red marks a fact the reader must check before relying on the deliverable. argus-sightline shows an assumed datum
+in red too.
 
 ## Transformations are chosen, never guessed
 

@@ -38,5 +38,5 @@ re-run it. It is also the API contract: `GET /jobs/{id}` returns it, and its JSO
 The report's closing section is this command log, and its CRS table is `crs` and `ingest.transform`, so the
 printed `report.html` and `job.json` tell the same story.
 
-Map views cached for the viewer in `<job>/.web/` are not deliverables and are not recorded: reading a job over
+Map views cached for map clients in `<job>/.web/` are not deliverables and are not recorded: reading a job over
 the API never changes `job.json`.
