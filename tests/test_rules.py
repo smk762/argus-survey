@@ -5,12 +5,14 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import json
 import re
 import shutil
 import subprocess
 import tomllib
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -324,8 +326,18 @@ class _ExternalTags(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = dict(attrs)
         url = a.get("href" if tag == "link" else "src") if tag in {"link", "script"} else None
-        if url and re.match(r"https?://", url, re.I):
+        if url and is_external(url):
             self.tags.append(a)
+
+
+def is_external(url: str) -> bool:
+    """Whether a browser would load *url* from somewhere other than the page's own origin.
+
+    Browsers trim surrounding whitespace and drop tabs and newlines inside a URL before parsing it, so
+    ``" https://cdn/x"`` and ``"//cdn/x"`` (protocol-relative) both load from cdn; so does any other scheme.
+    """
+    parts = urlsplit(re.sub(r"[\t\n\r]", "", url.strip(" \t\n\r\f")))
+    return bool(parts.scheme or parts.netloc)
 
 
 SRI_BYTES = {"384": 48, "512": 64}
@@ -369,26 +381,142 @@ def test_the_sri_guard_parses_attributes() -> None:
     <script src="https://cdn.example/data.js" data-integrity="{good}" data-crossorigin="anonymous"></script>
     <script src="https://cdn.example/nocors.js" integrity="{good}"></script>
     <script src="/local.js"></script>
+    <script src="//cdn.example/protocol-relative.js"></script>
+    <script src="  https://cdn.example/padded.js"></script>
+    <link rel="stylesheet" href="ht	tps://cdn.example/tabbed.css">
+    <script src="./also-local.js"></script>
     """
     assert sri_problems(html) == (
-        6,
+        9,
         [
             "https://cdn.example/single.js",
             "https://cdn.example/bare.js",
             "https://cdn.example/short.js",
             "https://cdn.example/data.js",
             "https://cdn.example/nocors.js",
+            "//cdn.example/protocol-relative.js",
+            "  https://cdn.example/padded.js",
+            "ht\ttps://cdn.example/tabbed.css",
         ],
     )
 
 
-def test_viewer_never_writes_api_or_job_ids_as_html() -> None:
-    """`?api=` and job ids are text: interpolated into innerHTML, a crafted ?api= value becomes markup (DOM XSS)."""
-    html = (ROOT / "src" / "argus_survey" / "server" / "static" / "viewer.html").read_text(encoding="utf-8")
-    writes = re.findall(r"\.innerHTML\s*\+?=(.*?);\s*$", html, re.S | re.M)
-    assert writes, "found no innerHTML writes; did the pattern break?"
-    raw = [w.strip()[:80] for w in writes if re.search(r"\$\{\s*(?:API|id|job\.job_id|s\.job_id)\b", w)]
-    assert not raw, f"innerHTML built from API or a job id: {raw}"
+VIEWER = ROOT / "src" / "argus_survey" / "server" / "static" / "viewer.html"
+
+# Every way a script can hand a string to the HTML parser. The viewer builds its DOM from elements and textContent,
+# so any of these is a regression, whatever the string is named: a check on variable names can't tell a safe value
+# from an alias of ?api= or a job id.
+HTML_SINK = re.compile(
+    r"\.(?:inner|outer)HTML\b|\binsertAdjacentHTML\b|\bdocument\.write(?:ln)?\b|\bcreateContextualFragment\b"
+    r"|\bparseFromString\b|\bsrcdoc\b|\bsetHTMLUnsafe\b"
+)
+
+
+def module_script(html: str) -> str:
+    """The viewer's ``<script type="module">`` body: the code, not the page's prose."""
+    m = re.search(r'<script type="module">(.*?)</script>', html, re.S)
+    assert m, "viewer.html has no module script"
+    return m.group(1)
+
+
+def test_viewer_never_parses_strings_as_html() -> None:
+    """`?api=`, job ids, zone names and CRS strings are text: no HTML sink, so none can become markup (DOM XSS)."""
+    html = VIEWER.read_text(encoding="utf-8")
+    sinks = [m.group(0) for m in HTML_SINK.finditer(module_script(html))]
+    assert not sinks, f"viewer.html parses strings as HTML: {sinks}"
     assert re.search(r"u\.protocol === \"http:\" \|\| u\.protocol === \"https:\"", html), (
         "?api= isn't limited to http(s)"
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "el.innerHTML = `<b>${base}</b>`;",
+        "el.innerHTML += x;",
+        "row.outerHTML = s;",
+        'box.insertAdjacentHTML("beforeend", s);',
+        "document.write(s);",
+        "document.writeln(s);",
+        "range.createContextualFragment(s);",
+        'new DOMParser().parseFromString(s, "text/html");',
+        "frame.srcdoc = s;",
+        "el.setHTMLUnsafe(s);",
+    ],
+)
+def test_the_html_sink_guard_sees_every_sink(line: str) -> None:
+    assert HTML_SINK.search(line)
+    assert not HTML_SINK.search("el.textContent = s; el.replaceChildren(node); new Option(id, id);")
+
+
+SRI = re.compile(r"sha(384|512)-([A-Za-z0-9+/]+={0,2})")
+
+
+def is_digest(value: str) -> bool:
+    m = SRI.fullmatch(value or "")
+    try:
+        return bool(m) and len(base64.b64decode(m.group(2), validate=True)) == SRI_BYTES[m.group(1)]  # type: ignore[union-attr]
+    except binascii.Error:
+        return False
+
+
+def unpinned_modules(html: str) -> list[str]:
+    """Modules the viewer imports, and binaries it fetches, from another origin without an integrity pin.
+
+    Module scripts can't carry an ``integrity`` attribute, so the import map's ``integrity`` table pins them; the
+    laz-perf wasm is fetched with ``fetch(url, {integrity})``. What the CDN modules import themselves can't be read
+    offline; the import map lists those too, and must pin every URL it lists.
+    """
+    m = re.search(r'<script type="importmap">(.*?)</script>', html, re.S)
+    if not m:
+        return ["(no import map)"]
+    imap = json.loads(m.group(1))
+    imports, pins = imap.get("imports", {}), imap.get("integrity", {})
+    code = module_script(html)
+    targets = []
+    for spec in re.findall(r"""^\s*import\b[^;]*?\bfrom\s+["']([^"']+)["']""", code, re.M):
+        if spec in imports:
+            targets.append(imports[spec])
+        else:
+            prefix = max((k for k in imports if k.endswith("/") and spec.startswith(k)), key=len, default=None)
+            targets.append(imports[prefix] + spec[len(prefix) :] if prefix else spec)
+    targets += [u for u in imports.values() if not u.endswith("/")]
+    bad = [u for u in dict.fromkeys(targets) if is_external(u) and not is_digest(pins.get(u, ""))]
+    bad += [u for u, v in pins.items() if not is_digest(v)]
+    wasm = re.findall(r'\{\s*url:\s*"([^"]+)",\s*integrity:\s*"([^"]+)"\s*\}', code)
+    bad += [u for u, v in wasm if not is_digest(v)]
+    if "locateFile" in code or not re.search(r"fetch\(url,\s*\{\s*integrity\s*\}\)", code):
+        bad.append("(laz-perf wasm not fetched with its integrity)")
+    pinned = set(pins) | {u for u, _ in wasm}
+    bad += [u for u in re.findall(r'"(https://[^"]+)"', code) if u not in pinned]
+    return bad
+
+
+def test_viewer_modules_and_wasm_are_hash_pinned() -> None:
+    """A tampered CDN module or wasm would run as the API's origin; the browser refuses bytes that miss the pin."""
+    html = VIEWER.read_text(encoding="utf-8")
+    assert unpinned_modules(html) == []
+    pins = json.loads(re.search(r'<script type="importmap">(.*?)</script>', html, re.S).group(1))["integrity"]  # type: ignore[union-attr]
+    # what the CDN modules import in turn: three.module.js → three.core.js; copc → cross-fetch, laz-perf/+esm
+    for dep in ("three@0.186.1/build/three.core.js", "cross-fetch@4.1.0/+esm", "laz-perf@0.0.7/+esm"):
+        assert f"https://cdn.jsdelivr.net/npm/{dep}" in pins, dep
+
+
+def test_the_module_pin_guard_reads_the_import_map() -> None:
+    good = "sha384-" + base64.b64encode(hashlib.sha384(b"x").digest()).decode()
+    page = """<script type="importmap">{"imports": {"a": "https://cdn.example/a.js", "b/": "https://cdn.example/b/",
+      "local": "/static/l.js"}, "integrity": {"https://cdn.example/a.js": "%s", "https://cdn.example/b/x.js": "%s"}}
+    </script><script type="module">
+    import { A } from "a";
+    import { X } from "b/x.js";
+    import { Y } from "b/y.js";
+    import { L } from "local";
+    const W = { url: "https://cdn.example/w.wasm", integrity: "%s" };
+    const r = await fetch(url, { integrity });
+    const stray = "https://cdn.example/stray.js";
+    </script>"""
+    assert unpinned_modules(page % (good, good, good)) == ["https://cdn.example/b/y.js", "https://cdn.example/stray.js"]
+    assert "https://cdn.example/w.wasm" in unpinned_modules(page % (good, good, "sha384-AAAA"))
+    assert "(laz-perf wasm not fetched with its integrity)" in unpinned_modules(
+        (page % (good, good, good)).replace("fetch(url, { integrity })", "fetch(url)")
     )
