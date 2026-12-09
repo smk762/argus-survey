@@ -495,7 +495,12 @@ def create_app(
                     busy.discard(job_id)
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
-        threading.Thread(target=work, name=f"survey-{job_id}-{step}", daemon=True).start()
+        try:
+            threading.Thread(target=work, name=f"survey-{job_id}-{step}", daemon=True).start()
+        except BaseException:  # no thread, so work()'s finally never runs: free the job here or it is busy for good
+            with busy_lock:
+                busy.discard(job_id)
+            raise
 
         async def stream() -> AsyncIterator[str]:
             while (item := await queue.get()) is not None:

@@ -166,6 +166,34 @@ def test_reads_never_change_the_sidecar(roots) -> None:  # type: ignore[no-untyp
     assert sidecar.read_bytes() == before and sidecar.stat().st_mtime_ns == mtime
 
 
+def test_a_job_is_freed_when_its_worker_thread_cannot_start(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """Thread exhaustion on one POST must not leave the job answering 409 until a restart."""
+    import threading
+    from types import SimpleNamespace
+
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+    from argus_survey.server import app as app_mod
+
+    JobStore(roots[1]).open("j1", create=True)
+    monkeypatch.setattr(qa_mod, "qa", lambda job, **_kw: {"ok": True})
+    c = client(roots, True)
+
+    class NoThread:
+        def __init__(self, **_kw) -> None:  # type: ignore[no-untyped-def]
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(app_mod, "threading", SimpleNamespace(Thread=NoThread))
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        c.post("/jobs/j1/qa", json={})
+    monkeypatch.setattr(app_mod, "threading", threading)
+    again = c.post("/jobs/j1/qa", json={})
+    assert again.status_code == 200 and sse(again.text)[-1][0] == "done"
+
+
 def test_one_step_per_job_at_a_time(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     import threading
 
