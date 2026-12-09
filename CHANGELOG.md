@@ -17,6 +17,11 @@ All notable changes to this project are documented here. The format follows
   regenerate its types.
 
 ### Fixed
+- **Release:** a re-run after `publish-image` or `github-release` failed gets past PyPI (`skip-existing: true` on both
+  publish steps), so the GitHub Release for that tag is still created; before, PyPI's "file already exists" failed
+  `publish-pypi` and skipped it. `release.yml` is read-only at the top level: `id-token: write` moves to the two
+  publish jobs. `test_rules` checks `.yaml` workflows as well as `.yml`, and refuses `write-all`, `read-all` or any
+  write scope in a workflow's top-level `permissions:`.
 - **Viewer:** `?api=` is accepted only as an http(s) URL (anything else falls back to the page's origin), and the
   profile image and CSV link are built as elements: a crafted `?api=` could break out of the `innerHTML` attribute
   it was pasted into (DOM XSS).

@@ -127,14 +127,68 @@ def test_must_never_table_names_real_tests() -> None:
     assert cited > 20 and not missing, f"INVARIANTS.md cites tests that don't exist: {missing}"
 
 
+def workflow_files(root: Path) -> list[Path]:
+    """Every file GitHub Actions loads as a workflow: `.yml` and `.yaml` alike."""
+    return sorted(p for p in (root / ".github" / "workflows").iterdir() if p.suffix in {".yml", ".yaml"})
+
+
+def top_level_permission_problems(text: str) -> list[str]:
+    """Why a workflow's top-level `permissions:` isn't least privilege: missing, `*-all`, or any write scope.
+
+    Without the block the token gets the repository default, which can be read-write; a job that needs a write
+    scope (an OIDC token, packages, contents) asks for it in its own `permissions:`.
+    """
+    top = re.search(r"^permissions:[ \t]*([^#\n]*)", text, re.M)
+    if not top:
+        return ["no top-level permissions block"]
+    inline = top.group(1).strip()
+    if inline:
+        return [] if inline in {"{}", "{ }"} else [f"top-level permissions: {inline}"]
+    scopes = re.match(r"(?:[ \t]+[^\n]*\n?|[ \t]*\n)*", text[top.end() + 1 :]).group(0)
+    return [f"top-level {s}: write" for s in re.findall(r"^[ \t]+([\w-]+):\s*write\b", scopes, re.M)]
+
+
 def test_workflows_declare_least_privilege_permissions() -> None:
-    """Without a top-level `permissions:` a workflow's token gets the repository default, which can be read-write."""
-    bare = [
-        p.name
-        for p in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
-        if not re.search(r"^permissions:", p.read_text(encoding="utf-8"), re.M)
-    ]
-    assert not bare, f"workflows without a top-level permissions block: {bare}"
+    """Every workflow is read-only at the top level; write scopes are granted per job."""
+    files = workflow_files(ROOT)
+    assert files, "found no workflows; did the glob break?"
+    bad = {p.name: probs for p in files if (probs := top_level_permission_problems(p.read_text(encoding="utf-8")))}
+    assert not bad, f"workflows whose top-level token isn't least privilege: {bad}"
+
+
+def test_the_permissions_guard_reads_every_workflow_and_its_scopes(tmp_path: Path) -> None:
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    for name in ("a.yml", "b.yaml", "notes.md"):
+        (tmp_path / ".github" / "workflows" / name).write_text("on: push\n", encoding="utf-8")
+    assert [p.name for p in workflow_files(tmp_path)] == ["a.yml", "b.yaml"]
+    job_scoped = "permissions:\n  contents: read\n\njobs:\n  x:\n    permissions:\n      id-token: write\n"
+    assert top_level_permission_problems(job_scoped) == []
+    assert top_level_permission_problems("permissions: {}\njobs: {}\n") == []
+    assert top_level_permission_problems("on: push\njobs: {}\n") == ["no top-level permissions block"]
+    assert top_level_permission_problems("permissions: write-all\n") == ["top-level permissions: write-all"]
+    assert top_level_permission_problems("permissions: read-all  # all of it\n") == ["top-level permissions: read-all"]
+    two = "permissions:\n  contents: read\n  # OIDC\n  id-token: write\n  packages: write\njobs: {}\n"
+    assert top_level_permission_problems(two) == ["top-level id-token: write", "top-level packages: write"]
+
+
+def pypi_publish_without_skip_existing(text: str) -> int:
+    """How many `pypa/gh-action-pypi-publish` steps lack `skip-existing: true` in their `with:` block."""
+    bad = 0
+    for step in re.finditer(
+        r"^([ \t]*)- uses: pypa/gh-action-pypi-publish@[^\n]*\n((?:\1[ \t]+[^\n]*\n?)*)", text, re.M
+    ):
+        if not re.search(r"^\s+skip-existing:\s*true\b", step.group(2), re.M):
+            bad += 1
+    return bad
+
+
+def test_a_rerun_release_can_get_past_pypi() -> None:
+    """github-release needs publish-pypi's success; a re-run after a later job failed must not trip on PyPI's
+    "file already exists", or the Release for that tag never appears."""
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert text.count("pypa/gh-action-pypi-publish@") == 2
+    assert pypi_publish_without_skip_existing(text) == 0
+    assert pypi_publish_without_skip_existing("      - uses: pypa/gh-action-pypi-publish@abc\n\n  next:\n") == 1
 
 
 def final_user(dockerfile: str) -> str | None:
