@@ -168,12 +168,16 @@ def test_the_permissions_guard_reads_every_workflow_and_its_scopes(tmp_path: Pat
 
 
 def pypi_publish_without_skip_existing(text: str) -> int:
-    """How many `pypa/gh-action-pypi-publish` steps lack `skip-existing: true` in their `with:` block."""
+    """How many `pypa/gh-action-pypi-publish` steps lack `skip-existing: true` in their `with:` block.
+
+    A step is a whole list item, `- ` plus its more-indented (or blank) continuation lines, so `uses:` counts
+    wherever it falls among the step's keys, not only as the first."""
     bad = 0
-    for step in re.finditer(
-        r"^([ \t]*)- uses: pypa/gh-action-pypi-publish@[^\n]*\n((?:\1[ \t]+[^\n]*\n?)*)", text, re.M
-    ):
-        if not re.search(r"^\s+skip-existing:\s*true\b", step.group(2), re.M):
+    for step in re.finditer(r"^([ \t]*)- [^\n]*(?:\n(?:\1[ \t]+[^\n]*|[ \t]*(?=\n)))*", text, re.M):
+        block = step.group(0)
+        if not re.search(r"^[ \t]*(?:- )?uses:\s*['\"]?pypa/gh-action-pypi-publish@", block, re.M):
+            continue
+        if not re.search(r"^\s+skip-existing:\s*true\b", block, re.M):
             bad += 1
     return bad
 
@@ -185,6 +189,18 @@ def test_a_rerun_release_can_get_past_pypi() -> None:
     assert text.count("pypa/gh-action-pypi-publish@") == 2
     assert pypi_publish_without_skip_existing(text) == 0
     assert pypi_publish_without_skip_existing("      - uses: pypa/gh-action-pypi-publish@abc\n\n  next:\n") == 1
+    named_first = "      - name: Publish to PyPI\n        uses: pypa/gh-action-pypi-publish@abc\n\n  next:\n"
+    assert pypi_publish_without_skip_existing(named_first) == 1
+    named_ok = (
+        "      - name: Publish to PyPI\n        uses: pypa/gh-action-pypi-publish@abc\n"
+        "        with:\n          skip-existing: true\n      - run: echo\n"
+    )
+    assert pypi_publish_without_skip_existing(named_ok) == 0
+    split = (
+        "      - name: Publish\n        uses: pypa/gh-action-pypi-publish@abc\n"
+        "      - name: Other\n        with:\n          skip-existing: true\n"
+    )
+    assert pypi_publish_without_skip_existing(split) == 1
 
 
 def final_user(dockerfile: str) -> str | None:
