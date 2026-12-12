@@ -25,6 +25,12 @@ All notable changes to this project are documented here. The format follows
   (`test_wire::test_committed_schema_is_current` holds it to the models), so argus-sightline should regenerate its
   types from it (`npm run wire:local`, or `wire:pull` after the tag).
 
+### Added
+- **Property-based tests** (`tests/test_properties.py`, Hypothesis, a dev dependency): CRS definitions, input paths,
+  path redaction, projinfo output, the snapped grid, blunder screening, the accuracy class test and profile ticks
+  are checked on generated input, with the cases they found pinned. CI and the image run a fixed set of examples;
+  `HYPOTHESIS_PROFILE=deep` runs thousands (#117).
+
 ### Security
 - **The API names files under its roots, not the host's layout.** `GET /jobs/{id}` and every SSE frame rewrite the
   data root to `$SURVEY_DATA_DIR` and the jobs root to `$SURVEY_JOBS_DIR`, in `inputs[].path`, recorded argv, PDAL
@@ -51,6 +57,14 @@ All notable changes to this project are documented here. The format follows
   `test_rules` treats protocol-relative (`//cdn/x`) and whitespace-padded URLs as external when checking SRI.
 
 ### Fixed
+- **An input path is resolved until it stops changing** before it is checked against `SURVEY_DATA_DIR`
+  (`config.resolve_under_root`), so the check is made on the place the path really names on every supported Python.
+  A path that cannot be resolved (`~user` for a user that does not exist, say) is now refused like any other bad
+  path (HTTP 400) instead of failing with an internal error.
+- `grid.snap` refuses, with a `SurveyError`, bounds whose coordinates are too large for the resolution (it raised
+  `OverflowError`, or returned a grid with no cells); `profile.nice_ticks` returns no ticks for bounds past ±1e300
+  or within 1e-300 of each other and of zero (it raised `OverflowError` or `ValueError`). Neither changes any real
+  survey's output.
 - **Server:** a step whose worker thread can't start (thread exhaustion) frees its job, which answered 409 "already
   processing" until a restart. Parallel tiles' SSE `command` frames are sent in `index` order.
 - **Volume:** `difference_bands.tif` is removed when `gdal raster calc` itself fails part-way, too.

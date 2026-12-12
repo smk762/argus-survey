@@ -8,6 +8,7 @@ inside it, and anything that escapes — ``..``, a symlink out — is refused.
 
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 
@@ -26,6 +27,9 @@ DEFAULT_PORT = 8107
 # Same spellings argus_cortex.server.env_flag accepts. Duplicated rather than imported
 # because cortex's server module needs starlette, which a CLI-only install does not have.
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
+
+# A path still changing after this many passes is refused.
+_MAX_RESOLVE_PASSES = 40
 
 
 def _env_path(name: str, default: str, override: str | os.PathLike[str] | None = None) -> Path:
@@ -59,18 +63,34 @@ def process_allowed(override: bool | None = None) -> bool:
     return os.environ.get(ENV_ALLOW_PROCESS, "").strip().lower() in _TRUTHY
 
 
+def _resolved(path: Path) -> Path:
+    """*path* resolved until it stops changing, so the caller checks the place the path really names."""
+    for _ in range(_MAX_RESOLVE_PASSES):
+        again = path.resolve()
+        if again == path:
+            return path
+        path = again
+    raise OSError(errno.ELOOP, "path does not settle", str(path))
+
+
 def resolve_under_root(root: Path, candidate: str, label: str = "path") -> Path:
     """Resolve *candidate* under *root*, refusing anything that escapes it.
 
     Relative paths are joined under the root; absolute paths are accepted only
     when they already lie inside it. Symlinks are resolved before the check, so
-    a link out of the root is refused too.
+    a link out of the root is refused too. A path that cannot be resolved (``~user``
+    for a user that does not exist, say) is refused the same way.
     """
     if not candidate or "\x00" in candidate:
         raise SurveyError(f"invalid {label}")
     root_resolved = root.expanduser().resolve()
-    given = Path(candidate).expanduser()
-    full = (given if given.is_absolute() else root_resolved / given).resolve()
+    try:
+        given = Path(candidate).expanduser()
+        full = _resolved(given if given.is_absolute() else root_resolved / given)
+    except (OSError, RuntimeError) as exc:
+        # ``expanduser`` and (before Python 3.13) ``Path.resolve`` raise RuntimeError for a path they cannot
+        # work out: a refusal like any other, not a crash.
+        raise SurveyError(f"invalid {label} {candidate!r}: it cannot be resolved") from exc
     if full != root_resolved and root_resolved not in full.parents:
         raise SurveyError(f"{label} {candidate!r} escapes the configured root {root}")
     return full

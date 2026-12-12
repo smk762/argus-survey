@@ -34,10 +34,20 @@ def snap(bounds: Bounds3D | tuple[float, float, float, float], res: float) -> Gr
         )
     # round the origin to the resolution's decimal precision so 0.1-m grids don't drift by 1e-12
     digits = max(0, -math.floor(math.log10(res)) + 6)
-    ox = _origin(minx, res, digits)
-    oy = _origin(miny, res, digits)
-    width = math.floor((maxx - ox) / res + _EPS) + 1
-    height = math.floor((maxy - oy) / res + _EPS) + 1
+    # coordinates a float can hold but not tell apart at this resolution: a refusal, not a grid that misses them
+    too_large = SurveyError(
+        f"cannot grid the bounds ({minx}, {miny}) - ({maxx}, {maxy}) at {res}: "
+        "the coordinates are too large for that resolution"
+    )
+    try:
+        ox = _origin(minx, res, digits)
+        oy = _origin(miny, res, digits)
+        width = math.floor((maxx - ox) / res + _EPS) + 1
+        height = math.floor((maxy - oy) / res + _EPS) + 1
+    except OverflowError as exc:  # finite numbers whose cell count is not
+        raise too_large from exc
+    if width < 1 or height < 1 or ox > minx or oy > miny:
+        raise too_large
     return GridSpec(origin_x=ox, origin_y=oy, res=res, width=width, height=height)
 
 
