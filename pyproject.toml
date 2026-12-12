@@ -22,7 +22,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
-keywords = ["lidar", "point-cloud", "surveying", "pdal", "gdal", "dtm", "volumes", "copc"]
+keywords = ["lidar", "point-cloud", "surveying", "pdal", "gdal", "dtm", "volumes", "copc", "argus", "geospatial"]
 # PDAL, GDAL and PROJ are system tools called as subprocesses (env/geo.yml), never pip packages.
 dependencies = [
     # argus_cortex.fs (safe_name) for job ids and utc_now for timestamps; the base install is pydantic-only.
@@ -52,6 +52,7 @@ Demo = "https://sightline.dragonhound.dev/"
 Repository = "https://github.com/smk762/argus-survey"
 Issues = "https://github.com/smk762/argus-survey/issues"
 Changelog = "https://github.com/smk762/argus-survey/blob/main/CHANGELOG.md"
+"Argus suite" = "https://dragonhound.dev/#suite"
 
 [tool.hatch.version]
 source = "vcs"
