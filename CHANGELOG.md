@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
 ### Removed
 - **The built-in viewer** (`/viewer`, `server/static/viewer.html`). argus-sightline is survey's UI: it has the map
   views, the COPC point view and the steps (ADR-0001, `docs/adr/0001-retire-the-built-in-viewer.md`). `/` now
