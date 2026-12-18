@@ -3,6 +3,10 @@
 Statistics are always computed fresh (``GDAL_PAM_ENABLED=NO``): a stale
 ``.aux.xml`` sidecar from an earlier run must never stand in for the numbers of
 the current raster.
+
+Rasters carry the job's full compound CRS. ``gdal_rasterize -a_srs`` drops the vertical part,
+and ``gdal raster calc`` then refuses to mix the result with a PDAL raster ("Input spatial
+reference systems are inconsistent"), so :func:`set_crs` stamps it after rasterizing.
 """
 
 from __future__ import annotations

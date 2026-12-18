@@ -81,3 +81,40 @@ def test_multi_layer_source_is_refused_naming_the_layers(monkeypatch: pytest.Mon
     _fake_tools(monkeypatch, [{"name": "piles"}, {"name": "pads"}], "")
     with pytest.raises(SurveyError, match="'piles', 'pads'"):
         vectors.read_polygons(Path("p.gpkg"), "EPSG:7850", src_srs="EPSG:7850", sink=None, step="t")
+
+
+def test_bands_raster_is_removed_when_zonal_stats_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_survey.models import GridSpec
+    from argus_survey.tools import ToolError
+
+    def fake_run(argv, **_):  # type: ignore[no-untyped-def]
+        if argv[:3] == ["gdal", "raster", "calc"]:
+            Path(argv[argv.index("-o") + 1]).write_bytes(b"bands")
+            return SimpleNamespace(stdout="")
+        raise ToolError(argv, 1, "zones: no such file")
+
+    monkeypatch.setattr(volume, "run", fake_run)
+    grid = GridSpec(origin_x=0, origin_y=0, res=1, width=2, height=2)
+    with pytest.raises(ToolError):
+        volume.difference_volumes(
+            tmp_path / "u.tif", tmp_path / "l.tif", tmp_path / "z.gpkg", grid, tmp_path, sink=None, step="volume"
+        )
+    assert not (tmp_path / "difference_bands.tif").exists()
+
+
+def test_bands_raster_is_removed_when_the_calc_itself_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A calc that dies part-way (disk full, a bad expression) can leave a half-written raster: remove it too."""
+    from argus_survey.models import GridSpec
+    from argus_survey.tools import ToolError
+
+    def fake_run(argv, **_):  # type: ignore[no-untyped-def]
+        Path(argv[argv.index("-o") + 1]).write_bytes(b"half")
+        raise ToolError(argv, 1, "No space left on device")
+
+    monkeypatch.setattr(volume, "run", fake_run)
+    grid = GridSpec(origin_x=0, origin_y=0, res=1, width=2, height=2)
+    with pytest.raises(ToolError):
+        volume.difference_volumes(
+            tmp_path / "u.tif", tmp_path / "l.tif", tmp_path / "z.gpkg", grid, tmp_path, sink=None, step="volume"
+        )
+    assert not (tmp_path / "difference_bands.tif").exists()

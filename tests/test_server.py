@@ -124,9 +124,94 @@ def test_volume_refuses_a_file_and_a_drawn_polygon_together(roots) -> None:  # t
     assert events[-1][0] == "error" and "drawn polygon" in events[-1][1]["message"]
 
 
-def test_viewer_is_served(roots) -> None:  # type: ignore[no-untyped-def]
-    r = client(roots, False).get("/viewer")
-    assert r.status_code == 200 and "<html" in r.text.lower()
+def test_profile_refuses_a_line_of_one_repeated_position(roots) -> None:  # type: ignore[no-untyped-def]
+    """A double-click on the map sends [p, p]: two positions, no line."""
+    from argus_survey.jobs import JobStore
+
+    JobStore(roots[1]).open("j1", create=True)
+    for coords in ([[115.9, -31.9], [115.9, -31.9]], [[115.9, -31.9]], [["a", "b"], [1, 2]]):
+        body = {"line": {"type": "LineString", "coordinates": coords}}
+        events = sse(client(roots, True).post("/jobs/j1/profile", json=body).text)
+        assert events[-1][0] == "error" and "two distinct positions" in events[-1][1]["message"], coords
+
+
+def test_the_viewer_is_retired_for_sightline(roots) -> None:  # type: ignore[no-untyped-def]
+    """No page of survey's own (argus-sightline is its UI): / points at the API reference, /viewer is gone."""
+    c = client(roots, False)
+    assert c.get("/viewer").status_code == 404
+    root = c.get("/", follow_redirects=False)
+    assert root.status_code in {302, 307} and root.headers["location"] == "/docs"
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "body"),
+    [
+        ("report", "report.html", "<!doctype html><p>pile <img src=x onerror=\"fetch('/jobs')\"></p>"),
+        ("profile_svg", "profile.svg", '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+    ],
+)
+def test_inline_products_are_sandboxed(roots, kind: str, name: str, body: str) -> None:  # type: ignore[no-untyped-def]
+    """HTML and SVG products open inline from the API's origin: a script in one must not run as that origin."""
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(roots[1]).open("j1", create=True)
+    job.path(name).write_text(body, encoding="utf-8")
+    job.add_product(kind, name, step="report")
+    r = client(roots, True).get(f"/jobs/j1/{kind}")
+    assert r.status_code == 200 and r.headers["content-disposition"].startswith("inline")
+    csp = [d.strip() for d in r.headers["content-security-policy"].split(";")]
+    assert "sandbox" in csp and "default-src 'none'" in csp  # no allow-scripts, no allow-same-origin
+    assert not any("script-src" in d or "allow-" in d for d in csp)
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_the_api_names_files_under_the_roots_not_the_hosts_layout(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """job.json keeps exact paths (provenance); GET /jobs/{id} and SSE frames show $SURVEY_DATA_DIR / $SURVEY_JOBS_DIR."""
+    from datetime import UTC, datetime
+
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+    from argus_survey.models import CommandRecord, InputRecord
+    from argus_survey.tools import ToolError
+
+    data, jobs = roots
+    job = JobStore(jobs).open("j1", create=True)
+    las, out = data / "site" / "a.laz", jobs / "j1" / "points.copc.laz"
+    job.sidecar.inputs.append(InputRecord(path=str(las), sha256="0" * 64, size=1))
+    job.sink(
+        CommandRecord(
+            step="ingest",
+            tool="pdal",
+            argv=["pdal", "pipeline", f"--readers.las.filename={las}", f"{data}x/other.laz"],
+            pipeline=[{"type": "writers.las", "filename": str(out)}],
+            started_at=datetime.now(UTC),
+            seconds=0,
+            returncode=0,
+        )
+    )
+    on_disk = job.path("job.json").read_text(encoding="utf-8")
+    c = client(roots, True)
+    text = c.get("/jobs/j1").text
+    assert str(data) not in text.replace(f"{data}x/", "") and str(jobs) not in text
+    body = json.loads(text)
+    assert body["inputs"][0]["path"] == "$SURVEY_DATA_DIR/site/a.laz"
+    assert body["commands"][0]["argv"][2:] == [
+        "--readers.las.filename=$SURVEY_DATA_DIR/site/a.laz",
+        f"{data}x/other.laz",  # a sibling that only starts with the root's name is not under it
+    ]
+    assert body["commands"][0]["pipeline"][0]["filename"] == "$SURVEY_JOBS_DIR/j1/points.copc.laz"
+    assert job.path("job.json").read_text(encoding="utf-8") == on_disk and str(las) in on_disk
+
+    def failing_qa(j, **_kw):  # type: ignore[no-untyped-def]
+        raise ToolError(["pdal", "info", str(las)], 1, f"{las}: no such file; wrote {j.path('points.copc.laz')}")
+
+    monkeypatch.setattr(qa_mod, "qa", failing_qa)
+    error = sse(c.post("/jobs/j1/qa", json={}).text)[-1]
+    assert error[0] == "error"
+    for field in ("message", "stderr"):  # a tool's stderr names the files it read and wrote
+        assert "$SURVEY_DATA_DIR/site/a.laz: no such file" in error[1][field]
+        assert "$SURVEY_JOBS_DIR/j1/points.copc.laz" in error[1][field]
+    assert str(data) not in json.dumps(error[1]) and str(jobs) not in json.dumps(error[1])
 
 
 def test_reads_never_change_the_sidecar(roots) -> None:  # type: ignore[no-untyped-def]
@@ -153,6 +238,34 @@ def test_reads_never_change_the_sidecar(roots) -> None:  # type: ignore[no-untyp
         assert c.get(url).status_code < 500, url
     assert c.get("/jobs/j1/qa", headers={"Range": "bytes=0-0"}).status_code == 206
     assert sidecar.read_bytes() == before and sidecar.stat().st_mtime_ns == mtime
+
+
+def test_a_job_is_freed_when_its_worker_thread_cannot_start(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """Thread exhaustion on one POST must not leave the job answering 409 until a restart."""
+    import threading
+    from types import SimpleNamespace
+
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+    from argus_survey.server import app as app_mod
+
+    JobStore(roots[1]).open("j1", create=True)
+    monkeypatch.setattr(qa_mod, "qa", lambda job, **_kw: {"ok": True})
+    c = client(roots, True)
+
+    class NoThread:
+        def __init__(self, **_kw) -> None:  # type: ignore[no-untyped-def]
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(app_mod, "threading", SimpleNamespace(Thread=NoThread))
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        c.post("/jobs/j1/qa", json={})
+    monkeypatch.setattr(app_mod, "threading", threading)
+    again = c.post("/jobs/j1/qa", json={})
+    assert again.status_code == 200 and sse(again.text)[-1][0] == "done"
 
 
 def test_one_step_per_job_at_a_time(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]

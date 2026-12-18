@@ -4,7 +4,7 @@
 #
 # PDAL is not packaged by Debian or Ubuntu (24.04 and 26.04 both lack it), so the
 # geospatial toolchain comes from conda-forge, installed from the explicit
-# lockfile env/geo-linux-64.lock (exact URLs + md5) — PDAL links the very
+# lockfile env/geo-linux-64.lock (exact URLs + sha256) — PDAL links the very
 # GDAL/PROJ whose CLIs the package calls. No Python GIS bindings anywhere: the
 # package only shells out to `pdal`, `gdal*` and `proj*` (CLAUDE.md, rule 6).
 #
@@ -15,14 +15,19 @@
 # ── Stage 1: the geo toolchain ────────────────────────────────────────────────
 FROM ubuntu:26.04 AS geo
 
-ARG MICROMAMBA_VERSION=2.3.3
+# micromamba is the one binary fetched before the lock can vouch for anything, so it is pinned like the
+# grids: the exact conda-forge package (what the micromamba install API redirects to), sha256 from anaconda.org.
+ARG MICROMAMBA_PKG=micromamba-2.3.3-0.tar.bz2
+ARG MICROMAMBA_SHA256=e7274528ceb9c20d048a428d6c22d7e02e268f8ffb762c4c365422347c8b8ba2
 ENV DEBIAN_FRONTEND=noninteractive MAMBA_ROOT_PREFIX=/opt/mamba
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates bzip2 curl \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL "https://micro.mamba.pm/api/micromamba/linux-64/${MICROMAMBA_VERSION}" \
-        | tar -xj -C /usr/local bin/micromamba
+    && curl -fsSL -o /tmp/micromamba.tar.bz2 "https://conda.anaconda.org/conda-forge/linux-64/${MICROMAMBA_PKG}" \
+    && echo "${MICROMAMBA_SHA256}  /tmp/micromamba.tar.bz2" | sha256sum -c - \
+    && tar -xjf /tmp/micromamba.tar.bz2 -C /usr/local bin/micromamba \
+    && rm /tmp/micromamba.tar.bz2
 
 COPY env/geo-linux-64.lock /tmp/geo.lock
 RUN micromamba create -y -q -p /opt/geo -f /tmp/geo.lock \
@@ -34,7 +39,7 @@ RUN micromamba create -y -q -p /opt/geo -f /tmp/geo.lock \
     # package doesn't depend on; drop any plugin that can't load so every `pdal` call
     # isn't prefixed by load errors on stderr.
     && for so in /opt/geo/lib/libpdal_plugin_*.so; do \
-        if LD_LIBRARY_PATH=/opt/geo/lib ldd "$so" | grep -q 'not found'; then echo "drop $so"; rm "$so"; fi; \
+        if LD_LIBRARY_PATH=/opt/geo/lib ldd "$so" | grep -q 'not found'; then echo "drop $so"; rm "$so" || exit 1; fi; \
     done
 
 COPY env/proj-grids.sha256 /tmp/proj-grids.sha256
@@ -93,6 +98,11 @@ RUN extras="$(echo "${EXTRAS}" | tr ',' '\n' | sed 's/^/--extra /')" \
 
 ENV SURVEY_DATA_DIR=/data/in \
     SURVEY_JOBS_DIR=/data/jobs
+
+# Run as uid 1000 (the suite convention), never root. compose.yaml overrides it with ${UID}:${GID} so files in
+# the mounts are yours; a bare `docker run` with no mounts still finds a writable job dir.
+RUN mkdir -p /data/in /data/jobs && chown 1000:1000 /data/jobs
+USER 1000:1000
 
 EXPOSE 8107
 CMD ["argus-survey", "serve", "--host", "0.0.0.0", "--port", "8107"]

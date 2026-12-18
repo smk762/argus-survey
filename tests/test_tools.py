@@ -181,3 +181,12 @@ def test_a_tool_that_cannot_be_started_is_still_recorded(tmp_path) -> None:  # t
         tools.run([str(script)], step="t", sink=records.append)
     assert info.value.returncode == tools.RC_NOT_RUN
     assert [(r.tool, r.returncode) for r in records] == [("not-executable", tools.RC_NOT_RUN)]
+
+
+def test_output_that_is_not_utf8_is_still_a_run_command() -> None:
+    """A tool that exits 0 printing non-UTF-8 bytes ran: its output comes back, recorded with its real exit code."""
+    records: list = []
+    code = "import sys; sys.stdout.buffer.write(b'caf\\xe9\\n'); sys.stderr.buffer.write(b'\\xff')"
+    proc = tools.run([sys.executable, "-c", code], step="t", sink=records.append)
+    assert proc.stdout == "caf\ufffd\n"
+    assert [r.returncode for r in records] == [0]

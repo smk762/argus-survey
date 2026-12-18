@@ -14,6 +14,9 @@ written ``Classification = 1`` (unclassified): classifying is the toolkit's job.
 
 Pure-Python on purpose (``random`` with a fixed seed, no numpy): the geometry
 is simple and the outputs must be reproducible byte for byte.
+
+Stockpiles and change are measured on the **DSM**: ground filtering correctly removes a pile
+from the DTM, which then reads ~10 % low on the kit's cone.
 """
 
 from __future__ import annotations

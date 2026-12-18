@@ -7,12 +7,12 @@ Routes::
     GET  /doctor                         the toolchain report
     GET  /inputs                         point clouds, vectors, rasters and CSVs under SURVEY_DATA_DIR (names only)
     GET  /jobs                           {jobs: [JobDigest]}
-    GET  /jobs/{id}                      the sidecar (job.json)
+    GET  /jobs/{id}                      the sidecar (job.json), host roots as $SURVEY_DATA_DIR / $SURVEY_JOBS_DIR
     GET  /jobs/{id}/web/{kind}           map view: raster → {png url, lon/lat corners}; vector → WGS 84 GeoJSON
     GET  /jobs/{id}/web/{kind}/image     the map view PNG
     GET  /jobs/{id}/{kind}               a product by kind (copc, dtm, report, …), with HTTP Range (COPC streams)
     POST /jobs/{id}/{step}               run a step; Server-Sent Events: step / command / warning / done | error
-    GET  /                               the viewer
+    GET  /                               redirects to /docs (the OpenAPI reference)
 
 Read-only by default: every POST is refused (403) by the shared
 :class:`argus_cortex.server.WriteGuard` unless ``SURVEY_ALLOW_PROCESS`` is truthy, and
@@ -28,6 +28,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -35,7 +36,7 @@ from typing import Any
 
 try:
     from fastapi import FastAPI, HTTPException
-    from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
+    from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-survey[server]") from exc
 
@@ -70,7 +71,6 @@ from argus_survey.models import (
 from argus_survey.tools import ToolError, versions
 
 PROCESS_REFUSAL = "processing is disabled on this host (set SURVEY_ALLOW_PROCESS=1 to enable POST /jobs/{id}/{step})"
-STATIC = Path(__file__).parent / "static"
 INPUT_KINDS = {
     "points": (".las", ".laz", ".e57"),
     "vectors": (".geojson", ".json", ".gpkg", ".shp", ".fgb"),
@@ -89,6 +89,47 @@ MEDIA = {
     ".svg": "image/svg+xml",
     ".png": "image/png",
 }
+
+
+# Products are shown inline from the API's origin (the report, the profile SVG). Their generators escape every name a
+# client sent, and the sandbox keeps a slip from becoming script that runs as this origin: no scripts, an opaque
+# origin, nothing fetched. The report needs only its inline CSS and data: images.
+PRODUCT_HEADERS = {
+    "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+class PathRedactor:
+    """Rewrites the host's data and jobs roots to ``$SURVEY_DATA_DIR`` / ``$SURVEY_JOBS_DIR`` in what clients read.
+
+    ``job.json`` on disk keeps every path exact (it is the provenance record: inputs, argv, PDAL pipelines). Over the
+    API the same record names them under the two roots instead, so a client learns names, not the host's layout. A
+    root matches only as a whole path component (``/data/in`` is not the start of ``/data/inputs``).
+    """
+
+    def __init__(self, roots: dict[str, Path]) -> None:
+        forms: dict[str, str] = {}
+        for name, root in roots.items():
+            for form in {str(root), str(root.resolve())}:
+                if form.strip("/"):
+                    forms.setdefault(form.rstrip("/"), name)
+        self._names = forms
+        longest_first = sorted(forms, key=len, reverse=True)
+        self._pattern = re.compile("|".join(re.escape(f) + r"(?![\w.-])" for f in longest_first)) if forms else None
+
+    def text(self, s: str) -> str:
+        return self._pattern.sub(lambda m: self._names[m.group(0)], s) if self._pattern else s
+
+    def __call__(self, value: Any) -> Any:
+        """*value* (JSON-shaped: dicts, lists, strings, numbers) with both roots rewritten in every string."""
+        if isinstance(value, str):
+            return self.text(value)
+        if isinstance(value, dict):
+            return {k: self(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self(v) for v in value]
+        return value
 
 
 def _refuse(allow_process: bool):  # noqa: ANN202 - argus_cortex Refuse
@@ -110,6 +151,7 @@ def create_app(
     allow = config.process_allowed(allow_process)
     data_root = config.data_dir(data_dir)
     store = JobStore(config.jobs_dir(jobs_dir))
+    public = PathRedactor({"$SURVEY_DATA_DIR": data_root, "$SURVEY_JOBS_DIR": store.root})
     busy: set[str] = set()
     busy_lock = threading.Lock()
 
@@ -207,7 +249,7 @@ def create_app(
 
     @app.get("/jobs/{job_id}")
     def job(job_id: str) -> dict[str, Any]:
-        return job_or_404(job_id).sidecar.model_dump(mode="json")
+        return public(job_or_404(job_id).sidecar.model_dump(mode="json"))
 
     @app.get("/jobs/{job_id}/web/{kind}", response_model=None)
     def web(job_id: str, kind: str) -> dict[str, Any] | FileResponse:
@@ -247,7 +289,13 @@ def create_app(
         disposition = (
             "inline" if path.suffix.lower() in {".html", ".svg", ".json", ".geojson", ".csv"} else "attachment"
         )
-        return FileResponse(path, media_type=media, filename=path.name, content_disposition_type=disposition)
+        return FileResponse(
+            path,
+            media_type=media,
+            filename=path.name,
+            content_disposition_type=disposition,
+            headers=PRODUCT_HEADERS,
+        )
 
     # ── processing (SSE) ──
     def steps() -> dict[str, tuple[type[BaseModel], Callable[[Job, Any], Any], bool]]:
@@ -333,8 +381,12 @@ def create_app(
             if (b.line is None) == (b.line_file is None):
                 raise SurveyError("give exactly one of line (GeoJSON geometry, WGS 84) or line_file")
             if b.line is not None:
-                if b.line.get("type") != "LineString" or len(b.line.get("coordinates") or []) < 2:
-                    raise SurveyError("line must be a GeoJSON LineString with at least two positions")
+                try:  # a double-click lands twice on one spot: [p, p] is two positions but no line
+                    distinct = {tuple(float(v) for v in pos) for pos in b.line.get("coordinates") or []}
+                except (TypeError, ValueError):
+                    distinct = set()
+                if b.line.get("type") != "LineString" or len(distinct) < 2:
+                    raise SurveyError("line must be a GeoJSON LineString with at least two distinct positions")
                 path = drawn_file(j, "drawn-line", "drawn line", b.line)
                 return profile(j, path, step=b.step, line_srs="EPSG:4326")
             return profile(j, data_path(b.line_file, "line_file"), step=b.step, line_srs=b.line_srs)  # type: ignore[arg-type]
@@ -461,7 +513,7 @@ def create_app(
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
 
         def put(event: str, data: dict[str, Any]) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, (event, data))
+            loop.call_soon_threadsafe(queue.put_nowait, (event, public(data)))
 
         def work() -> None:
             j.listeners.append(put)
@@ -491,7 +543,12 @@ def create_app(
                     busy.discard(job_id)
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
-        threading.Thread(target=work, name=f"survey-{job_id}-{step}", daemon=True).start()
+        try:
+            threading.Thread(target=work, name=f"survey-{job_id}-{step}", daemon=True).start()
+        except BaseException:  # no thread, so work()'s finally never runs: free the job here or it is busy for good
+            with busy_lock:
+                busy.discard(job_id)
+            raise
 
         async def stream() -> AsyncIterator[str]:
             while (item := await queue.get()) is not None:
@@ -502,16 +559,9 @@ def create_app(
             stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         )
 
-    # ── viewer ──
+    # The service serves no pages: argus-sightline is survey's UI (docs/adr/0001-retire-the-built-in-viewer.md).
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
-        return RedirectResponse("/viewer")
-
-    @app.get("/viewer", include_in_schema=False)
-    def viewer() -> HTMLResponse:
-        page = STATIC / "viewer.html"
-        if not page.is_file():
-            raise HTTPException(404, "viewer not packaged")
-        return HTMLResponse(page.read_text(encoding="utf-8"))
+        return RedirectResponse("/docs")
 
     return app

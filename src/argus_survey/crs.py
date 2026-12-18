@@ -8,11 +8,17 @@ takes the first whose grids are all on disk (or the one the user named), and
 returns its PROJ pipeline string. PDAL then runs exactly that string via
 ``filters.projpipeline``: if a grid disappears, the job fails instead of
 degrading, and the sidecar records the operation that was actually applied.
+
+The on-disk grid check is ours on purpose: ``projinfo --grid-check discard_missing`` was
+tried and does not reliably drop such candidates. A ``@grid`` (optional) marker is treated
+as required. Some pairs have several valid operations: for GDA94 → GDA2020 PROJ ranks the
+7-parameter Helmert first, while legacy WA cadastral/control-derived data often warrants the
+ICSM conformal + distortion grid. All candidates are recorded and the user can pin one
+(``--operation "GDA94 to GDA2020 (2)"``).
 """
 
 from __future__ import annotations
 
-import contextlib
 import json
 import math
 import re
@@ -127,8 +133,13 @@ def check_definition(definition: str) -> str:
     if not _file_params_ok(text):
         ok = False
     if ok and text.startswith("{"):
-        with contextlib.suppress(ValueError):  # not JSON after all: PROJ refuses it, and the text scan has run
+        # Fail closed: PROJ's JSON parser accepts text Python's refuses (an integer over 4300 digits, say), and a
+        # JSON escape (\u002f) hides a path from the text scan, so what we can't walk we don't pass on. Deep
+        # nesting raises RecursionError, in json.loads or the walk; that is a refusal too, not a 500.
+        try:
             ok = _projjson_files_ok(json.loads(text))
+        except (ValueError, RecursionError):
+            ok = False
     if not ok:
         raise SurveyError(
             f"{definition!r} is not a CRS definition; give an EPSG code (EPSG:7850+5711), WKT, PROJJSON or a PROJ string"
@@ -272,10 +283,19 @@ def select_operation(
 
 
 def _unit(axis: dict[str, Any]) -> tuple[str, float]:
+    """(name, metres per unit). Only a length has a factor in metres: an angle or scale unit gets NaN.
+
+    PROJJSON's ``conversion_factor`` is to the unit's SI base, radians for an angle, so taking it as is
+    would make a radian or "unity" axis (factor 1) pass :func:`require_metric` as metres. The bare-string
+    shorthands are "metre", "degree" and "unity"; only the first is a length.
+    """
     unit = axis.get("unit", "metre")
     if isinstance(unit, str):
         return unit, 1.0 if unit == "metre" else math.nan
-    return str(unit.get("name", "unknown")), float(unit.get("conversion_factor", math.nan))
+    name = str(unit.get("name", "unknown"))
+    if unit.get("type") != "LinearUnit":
+        return name, math.nan
+    return name, float(unit.get("conversion_factor", math.nan))
 
 
 def _epsg(obj: dict[str, Any]) -> int | None:

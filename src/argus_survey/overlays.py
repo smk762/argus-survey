@@ -1,4 +1,4 @@
-"""Web views of a job's products for the browser viewer: Web Mercator PNGs and WGS 84 GeoJSON.
+"""Web views of a job's products for map clients (argus-sightline): Web Mercator PNGs and WGS 84 GeoJSON.
 
 The survey products stay in the job CRS (MGA, PCG2020, …); a web map needs EPSG:3857
 images placed by their lon/lat corners and lon/lat vectors. These are *derived views*,

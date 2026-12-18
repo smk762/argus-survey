@@ -13,6 +13,10 @@ on:
   pull_request:
     branches: [main, dev]
 
+# Nothing here writes to the repo; the reusable suite-rules and docs-check workflows inherit this too.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -21,8 +25,8 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - name: ruff check
@@ -34,12 +38,12 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.11", "3.14"]
+        python-version: ["3.11", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # hatch-vcs derives the dev version from git history
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - run: uv sync --locked --all-extras --python ${{ matrix.python-version }}
@@ -48,12 +52,12 @@ jobs:
   image-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the test image (runs `doctor --strict` inside)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           build-args: EXTRAS=server,cli,dev
@@ -73,14 +77,14 @@ jobs:
     runs-on: ubuntu-latest
     needs: [lint, unit, image-test]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - run: uv build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
@@ -89,12 +93,12 @@ jobs:
   suite-rules:
     # argus-ci suite rules: lint rules that each eliminate a finding class. New violations fail;
     # existing ones are in .suite-rules-baseline.json, which may only shrink.
-    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@v1
+    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
 
   docs-check:
     # argus-ci docs check: docs/cli.md matches the CLI, and README.md + docs/**/*.md (what PyPI and
     # argus-sightline publish) carry no private IPs, home or server paths, or non-noreply emails.
-    uses: smk762/argus-ci/.github/workflows/docs-check.yml@v1
+    uses: smk762/argus-ci/.github/workflows/docs-check.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
     with:
       cli-module: argus_survey.cli
       cli-name: argus-survey
@@ -108,18 +112,21 @@ jobs:
     if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: main carries nothing dev lacks
         env:
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -eu
           if [ "$EVENT" = pull_request ]; then
-            if [ "$HEAD_REF" != dev ]; then
-              echo "::error::PRs into main come only from dev (the release PR); this one is from ${HEAD_REF}"
+            # head_ref is only a branch name: a fork's own "dev" must not pass as the release PR
+            if [ "$HEAD_REF" != dev ] || [ "$HEAD_REPO" != "$REPO" ]; then
+              echo "::error::PRs into main come only from ${REPO}'s dev (the release PR); this one is from ${HEAD_REPO}:${HEAD_REF}"
               exit 1
             fi
             exit 0

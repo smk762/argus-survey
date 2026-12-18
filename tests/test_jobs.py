@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import threading
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from argus_survey.jobs import JobStore, is_safe_id, open_job
-from argus_survey.models import CrsRecord, CrsRef, JobSidecar, SurveyError
+from argus_survey.models import CommandRecord, CrsRecord, CrsRef, JobSidecar, SurveyError
 
 
 @pytest.mark.parametrize("good", ["site1", "a.b_c-d", "2026-10-31"])
@@ -80,6 +82,42 @@ def test_step_records_timing(tmp_path: Path) -> None:
     with job.step("qa"):
         pass
     assert "qa" in job.sidecar.timings and job.sidecar.steps_done == ["qa"]
+
+
+def test_a_failed_step_emits_a_terminal_event_and_is_not_done(tmp_path: Path) -> None:
+    """Every step "start" gets a terminal frame: "failed" when the body raises, which still propagates."""
+    job = JobStore(tmp_path).open("x", create=True)
+    events: list[tuple[str, dict]] = []
+    job.listeners.append(lambda e, d: events.append((e, d)))
+    with pytest.raises(SurveyError, match="boom"), job.step("qa"):
+        raise SurveyError("boom")
+    assert [d["state"] for e, d in events if e == "step"] == ["start", "failed"]
+    assert "qa" not in job.sidecar.steps_done and "qa" not in job.sidecar.timings
+
+
+def test_command_events_arrive_in_index_order_across_threads(tmp_path: Path) -> None:
+    """Parallel tiles record through one sink: a later command's frame never overtakes an earlier one's."""
+    job = JobStore(tmp_path).open("x", create=True)
+    seen: list[int] = []
+    other: list[threading.Thread] = []
+
+    def record(n: int) -> CommandRecord:
+        return CommandRecord(
+            step="t", tool="pdal", argv=[str(n)], started_at=datetime.now(UTC), seconds=0, returncode=0
+        )
+
+    def listener(event: str, data: dict) -> None:
+        if data["index"] == 1:  # while command 1's frame is being sent, another tile records command 2
+            other.append(threading.Thread(target=job.sink, args=(record(2),)))
+            other[0].start()
+            other[0].join(timeout=0.5)
+        seen.append(data["index"])
+
+    job.listeners.append(listener)
+    job.sink(record(1))
+    other[0].join(timeout=5)
+    assert seen == [1, 2]
+    assert [c.argv for c in job.sidecar.commands] == [["1"], ["2"]]
 
 
 def test_open_job_job_or_out(tmp_path: Path) -> None:

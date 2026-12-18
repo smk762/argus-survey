@@ -1,4 +1,4 @@
-"""Repo-level must-nevers from CLAUDE.md that no behaviour test can see: what is committed, locked and written."""
+"""Repo-level must-nevers from INVARIANTS.md that no behaviour test can see: what is committed, locked and written."""
 
 from __future__ import annotations
 
@@ -104,18 +104,301 @@ def test_no_banned_pdal_stages() -> None:
 
 
 def test_must_never_table_names_real_tests() -> None:
-    """Every test CLAUDE.md's "Must never happen" table cites exists, so a rename can't leave a rule unchecked."""
-    text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    table = text[text.index("## Must never happen") : text.index("\n## ", text.index("## Must never happen") + 1)]
-    cited, missing = 0, []
+    """Every test INVARIANTS.md's table cites exists, so a rename can't leave a rule unchecked."""
+    table = (ROOT / "INVARIANTS.md").read_text(encoding="utf-8")
+    cited, missing, wildcards = 0, [], []
     for row in table.splitlines():
         if not row.startswith("| ") or row.startswith("| Never"):
             continue
         module = None
-        for mod, name in re.findall(r"`(test_\w+)?::(\w+|\*)`", row):
+        # `module::*` would check only that the file exists, so every citation names its tests.
+        wildcards += re.findall(r"`(?:test_\w+)?::\*`", row)
+        for mod, name in re.findall(r"`(test_\w+)?::(\w+)`", row):
             module = mod or module
             path = ROOT / "tests" / f"{module}.py"
             cited += 1
-            if not path.is_file() or (name != "*" and not re.search(rf"^def {name}\(", path.read_text(), re.M)):
+            if not path.is_file() or not re.search(rf"^def {name}\(", path.read_text(), re.M):
                 missing.append(f"{module}::{name}")
-    assert cited > 20 and not missing, f"CLAUDE.md cites tests that don't exist: {missing}"
+    assert not wildcards, f"INVARIANTS.md cites whole modules; name the tests instead: {wildcards}"
+    assert cited > 20 and not missing, f"INVARIANTS.md cites tests that don't exist: {missing}"
+
+
+def workflow_files(root: Path) -> list[Path]:
+    """Every file GitHub Actions loads as a workflow: `.yml` and `.yaml` alike."""
+    return sorted(p for p in (root / ".github" / "workflows").iterdir() if p.suffix in {".yml", ".yaml"})
+
+
+def top_level_permission_problems(text: str) -> list[str]:
+    """Why a workflow's top-level `permissions:` isn't least privilege: missing, `*-all`, or any write scope.
+
+    Without the block the token gets the repository default, which can be read-write; a job that needs a write
+    scope (an OIDC token, packages, contents) asks for it in its own `permissions:`.
+    """
+    top = re.search(r"^permissions:[ \t]*([^#\n]*)", text, re.M)
+    if not top:
+        return ["no top-level permissions block"]
+    inline = top.group(1).strip()
+    if inline:
+        return [] if inline in {"{}", "{ }"} else [f"top-level permissions: {inline}"]
+    scopes = re.match(r"(?:[ \t]+[^\n]*\n?|[ \t]*\n)*", text[top.end() + 1 :]).group(0)
+    return [f"top-level {s}: write" for s in re.findall(r"^[ \t]+([\w-]+):\s*write\b", scopes, re.M)]
+
+
+def test_workflows_declare_least_privilege_permissions() -> None:
+    """Every workflow is read-only at the top level; write scopes are granted per job."""
+    files = workflow_files(ROOT)
+    assert files, "found no workflows; did the glob break?"
+    bad = {p.name: probs for p in files if (probs := top_level_permission_problems(p.read_text(encoding="utf-8")))}
+    assert not bad, f"workflows whose top-level token isn't least privilege: {bad}"
+
+
+def test_the_permissions_guard_reads_every_workflow_and_its_scopes(tmp_path: Path) -> None:
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    for name in ("a.yml", "b.yaml", "notes.md"):
+        (tmp_path / ".github" / "workflows" / name).write_text("on: push\n", encoding="utf-8")
+    assert [p.name for p in workflow_files(tmp_path)] == ["a.yml", "b.yaml"]
+    job_scoped = "permissions:\n  contents: read\n\njobs:\n  x:\n    permissions:\n      id-token: write\n"
+    assert top_level_permission_problems(job_scoped) == []
+    assert top_level_permission_problems("permissions: {}\njobs: {}\n") == []
+    assert top_level_permission_problems("on: push\njobs: {}\n") == ["no top-level permissions block"]
+    assert top_level_permission_problems("permissions: write-all\n") == ["top-level permissions: write-all"]
+    assert top_level_permission_problems("permissions: read-all  # all of it\n") == ["top-level permissions: read-all"]
+    two = "permissions:\n  contents: read\n  # OIDC\n  id-token: write\n  packages: write\njobs: {}\n"
+    assert top_level_permission_problems(two) == ["top-level id-token: write", "top-level packages: write"]
+
+
+def pypi_publish_without_skip_existing(text: str) -> int:
+    """How many `pypa/gh-action-pypi-publish` steps lack `skip-existing: true` in their `with:` block.
+
+    A step is a whole list item, `- ` plus its more-indented (or blank) continuation lines, so `uses:` counts
+    wherever it falls among the step's keys, not only as the first."""
+    bad = 0
+    for step in re.finditer(r"^([ \t]*)- [^\n]*(?:\n(?:\1[ \t]+[^\n]*|[ \t]*(?=\n)))*", text, re.M):
+        block = step.group(0)
+        if not re.search(r"^[ \t]*(?:- )?uses:\s*['\"]?pypa/gh-action-pypi-publish@", block, re.M):
+            continue
+        if not re.search(r"^\s+skip-existing:\s*true\b", block, re.M):
+            bad += 1
+    return bad
+
+
+def test_a_rerun_release_can_get_past_pypi() -> None:
+    """github-release needs publish-pypi's success; a re-run after a later job failed must not trip on PyPI's
+    "file already exists", or the Release for that tag never appears."""
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert text.count("pypa/gh-action-pypi-publish@") == 2
+    assert pypi_publish_without_skip_existing(text) == 0
+    assert pypi_publish_without_skip_existing("      - uses: pypa/gh-action-pypi-publish@abc\n\n  next:\n") == 1
+    named_first = "      - name: Publish to PyPI\n        uses: pypa/gh-action-pypi-publish@abc\n\n  next:\n"
+    assert pypi_publish_without_skip_existing(named_first) == 1
+    named_ok = (
+        "      - name: Publish to PyPI\n        uses: pypa/gh-action-pypi-publish@abc\n"
+        "        with:\n          skip-existing: true\n      - run: echo\n"
+    )
+    assert pypi_publish_without_skip_existing(named_ok) == 0
+    split = (
+        "      - name: Publish\n        uses: pypa/gh-action-pypi-publish@abc\n"
+        "      - name: Other\n        with:\n          skip-existing: true\n"
+    )
+    assert pypi_publish_without_skip_existing(split) == 1
+
+
+def final_user(dockerfile: str) -> str | None:
+    """The user of the image's last stage: its last USER instruction, or None (root) when it has none."""
+    text = re.sub(r"\\[ \t]*\n", " ", dockerfile)
+    user = None
+    for line in text.splitlines():
+        words = line.split()
+        if not words:
+            continue
+        if words[0].upper() == "FROM":
+            user = None  # each stage starts as root
+        elif words[0].upper() == "USER" and len(words) > 1:
+            user = words[1]
+    return user
+
+
+def is_root(user: str | None) -> bool:
+    return user is None or user.split(":")[0] in {"root", "0"}
+
+
+def test_the_image_does_not_run_as_root() -> None:
+    user = final_user((ROOT / "Dockerfile").read_text(encoding="utf-8"))
+    assert not is_root(user), f"the runtime stage's last USER is {user or 'unset (root)'}"
+
+
+@pytest.mark.parametrize(
+    ("dockerfile", "root"),
+    [
+        ("FROM a\nCMD x\n", True),
+        ("FROM a\nUSER 1000\nFROM b\nCMD x\n", True),  # a USER in an earlier stage doesn't carry over
+        ("FROM a\nUSER 1000:1000\nUSER root\n", True),
+        ("FROM a\nUSER 0:0\n", True),
+        ("FROM a\nUSER 1000:1000\nCMD x\n", False),
+        ("FROM a\nUSER app\n", False),
+    ],
+)
+def test_the_user_guard_reads_stages(dockerfile: str, root: bool) -> None:
+    assert is_root(final_user(dockerfile)) is root
+
+
+# A `uses:` that is a remote action or reusable workflow (not `./local`), and the ref after its `@`; quotes optional.
+USES = re.compile(r"""^\s*(?:-\s*)?uses:\s*["']?([^\s#./"'][^\s#@"']*)@([^\s#"']+)""", re.M)
+
+
+def unpinned_actions(workflow: str) -> list[str]:
+    return [f"{action}@{ref}" for action, ref in USES.findall(workflow) if not re.fullmatch(r"[0-9a-f]{40}", ref)]
+
+
+def action_files() -> list[Path]:
+    """Every file GitHub reads `uses:` from: workflows and composite actions."""
+    gh = ROOT / ".github"
+    return sorted([*(gh / "workflows").glob("*.y*ml"), *(gh / "actions").glob("**/action.y*ml")])
+
+
+def test_workflow_actions_are_pinned_to_commit_shas() -> None:
+    """A tag or branch can be repointed by the action's owner; a full commit SHA can't (dependabot keeps it current)."""
+    files = action_files()
+    assert files, "no workflow files under .github/; did they move?"
+    texts = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in files}
+    assert sum(len(USES.findall(t)) for t in texts.values()) > 0, "no `uses:` found; did the pattern break?"
+    unpinned = {name: bad for name, t in texts.items() if (bad := unpinned_actions(t))}
+    assert not unpinned, f"actions not pinned to a 40-character commit SHA: {unpinned}"
+
+
+def test_the_pin_guard_sees_tags_and_branches() -> None:
+    sha = "11d5960a326750d5838078e36cf38b85af677262"
+    wf = f"""
+      - uses: actions/checkout@v4
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        uses: org/repo/.github/workflows/x.yml@main
+      - uses: actions/checkout@{sha} # v4.4.0
+      - uses: ./.github/actions/local
+      - uses: "actions/setup-python@v5"
+      - uses: 'actions/cache@{sha}'
+    """
+    assert unpinned_actions(wf) == [
+        "actions/checkout@v4",
+        "pypa/gh-action-pypi-publish@release/v1",
+        "org/repo/.github/workflows/x.yml@main",
+        "actions/setup-python@v5",
+    ]
+
+
+def cooldown_days(entry: str) -> int | None:
+    """``default-days`` inside *entry*'s ``cooldown:`` block, whichever of the block's keys comes first."""
+    lines = entry.splitlines()
+    for i, line in enumerate(lines):
+        key = re.match(r"^([ \t-]*)cooldown:[ \t]*(?:#.*)?$", line)
+        if not key:
+            continue
+        for child in lines[i + 1 :]:
+            if not child.strip() or child.lstrip().startswith("#"):
+                continue
+            if len(child) - len(child.lstrip()) <= len(key.group(1)):
+                break  # the block ended
+            days = re.match(r"^\s*default-days:\s*(\d+)", child)
+            if days:
+                return int(days.group(1))
+    return None
+
+
+def dependabot_without_cooldown(text: str) -> list[str]:
+    """The `updates:` entries without a cooldown of 7+ days, by ecosystem. An entry may start with any key."""
+    top = re.search(r"^updates:[ \t]*(?:#.*)?$", text, re.M)
+    body = text[top.end() :] if top else ""
+    first = re.search(r"^([ \t]*)-\s", body, re.M)
+    if not first:
+        return ["(no updates entries)"]
+    bad = []
+    for entry in re.split(rf"^(?={re.escape(first.group(1))}-\s)", body[first.start() :], flags=re.M):
+        if not entry.strip():
+            continue
+        eco = re.search(r"^[ \t-]*package-ecosystem:\s*(\S+)", entry, re.M)
+        days = cooldown_days(entry)
+        if not (eco and days is not None and days >= 7):
+            bad.append(eco.group(1) if eco else entry.strip().splitlines()[0])
+    return bad
+
+
+def test_dependabot_waits_a_week_for_new_releases() -> None:
+    """A cooldown on every ecosystem: a freshly published (possibly hijacked) release isn't proposed straight away."""
+    bad = dependabot_without_cooldown((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    assert not bad, f"dependabot entries without a cooldown of 7+ days: {bad}"
+
+
+def test_the_cooldown_guard_reads_each_entry_on_its_own() -> None:
+    text = """version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    cooldown:
+      default-days: 7
+  - directory: /
+    package-ecosystem: pip
+    ignore:
+      - dependency-name: x
+  - package-ecosystem: docker
+    cooldown:
+      default-days: 3
+"""
+    assert dependabot_without_cooldown(text) == ["pip", "docker"]
+
+
+def test_the_cooldown_guard_finds_default_days_among_other_keys() -> None:
+    """Dependabot doesn't order a cooldown's keys: `default-days` after a comment or another key still counts."""
+    text = """updates:
+  - package-ecosystem: pip
+    cooldown:
+      # a week for anything new
+      semver-major-days: 30
+      include: ["*"]
+      default-days: 7
+    directory: /
+  - package-ecosystem: docker
+    cooldown:
+      semver-major-days: 30
+    default-days: 7
+"""
+    assert dependabot_without_cooldown(text) == ["docker"]  # docker's default-days is outside its cooldown block
+
+
+def test_the_cooldown_guard_reads_a_cooldown_that_starts_its_entry() -> None:
+    """`- cooldown:` as an entry's first key: its block is indented past the dash, not past the key's own column."""
+    text = """updates:
+  - cooldown:
+      default-days: 7
+    package-ecosystem: pip
+  - cooldown:
+      default-days: 2
+    package-ecosystem: docker
+  - cooldown:
+    default-days: 7
+    package-ecosystem: npm
+"""
+    assert dependabot_without_cooldown(text) == ["docker", "npm"]  # npm's default-days is a sibling, not inside
+
+
+# Survey is a service: its UI is argus-sightline (docs/adr/0001-retire-the-built-in-viewer.md). The API answers with
+# JSON, SSE and product files; the only HTML it returns is a product (report.html, served sandboxed) or FastAPI's /docs.
+PAGE = re.compile(r"\bHTMLResponse\b|\bStaticFiles\b|\bJinja2Templates\b")
+
+
+def served_pages(src: Path) -> list[str]:
+    """HTML pages the package would serve: a page file in the package, or a route that answers with one."""
+    pages = [str(p.relative_to(src)) for p in src.rglob("*") if p.suffix.lower() in {".html", ".htm"}]
+    for py in src.rglob("*.py"):
+        pages += [f"{py.relative_to(src)}: {m.group(0)}" for m in PAGE.finditer(py.read_text(encoding="utf-8"))]
+    return pages
+
+
+def test_the_service_serves_no_pages() -> None:
+    assert served_pages(ROOT / "src") == []
+
+
+def test_the_page_guard_sees_files_and_routes(tmp_path: Path) -> None:
+    (tmp_path / "pkg" / "static").mkdir(parents=True)
+    (tmp_path / "pkg" / "static" / "viewer.html").write_text("<!doctype html>", encoding="utf-8")
+    (tmp_path / "pkg" / "app.py").write_text("return HTMLResponse(page)\napp.mount('/s', StaticFiles(directory=d))\n")
+    (tmp_path / "pkg" / "report.py").write_text('out = "<!doctype html>"  # a product, written to a file\n')
+    assert served_pages(tmp_path) == ["pkg/static/viewer.html", "pkg/app.py: HTMLResponse", "pkg/app.py: StaticFiles"]

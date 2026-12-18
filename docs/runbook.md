@@ -18,7 +18,7 @@ data/jobs/<id>/     one directory per job (mounted at /data/jobs)
   volume.json cutfill.json accuracy.json accuracy_residuals.csv
   change_dtm.json dod_dtm.tif dod_dtm_lod.tif   per surface compared (dtm or dsm)
   profile.csv profile.svg report.html
-  .web/             cached map views for the viewer (not deliverables; safe to delete)
+  .web/             cached map views for map clients (not deliverables; safe to delete)
 ```
 
 Inputs are never written to. Re-running a step overwrites its own products and appends its commands to the

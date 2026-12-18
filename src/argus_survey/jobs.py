@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import structlog
+from argus_cortex import utc_now
 from argus_cortex.fs import PathRefused, safe_name
 from pydantic import ValidationError
 
@@ -37,7 +38,6 @@ from argus_survey.models import (
     StepEvent,
     SurveyError,
     WarningEvent,
-    utcnow,
 )
 from argus_survey.tools import sha256_file, versions
 
@@ -145,21 +145,25 @@ class Job:
     # ── persistence ──
     def save(self) -> None:
         with self._lock:
-            self.sidecar.updated_at = utcnow()
+            self.sidecar.updated_at = utc_now()
             save_sidecar(self.dir, self.sidecar)
 
     def sink(self, record: CommandRecord) -> None:
-        """The runner's command sink: append in run order and persist straight away (thread-safe)."""
+        """The runner's command sink: append in run order and persist straight away (thread-safe).
+
+        The event is sent under the lock too, so parallel tiles' ``command`` frames arrive in ``index`` order.
+        """
         with self._lock:
             self.sidecar.commands.append(record)
             self.save()
-            index = len(self.sidecar.commands)
-        self.emit(
-            "command",
-            CommandEvent(
-                index=index, step=record.step, tool=record.tool, seconds=record.seconds, returncode=record.returncode
-            ).model_dump(),
-        )
+            event = CommandEvent(
+                index=len(self.sidecar.commands),
+                step=record.step,
+                tool=record.tool,
+                seconds=record.seconds,
+                returncode=record.returncode,
+            )
+            self.emit("command", event.model_dump())
 
     def path(self, name: str) -> Path:
         return self.dir / name
@@ -205,11 +209,18 @@ class Job:
 
     @contextmanager
     def step(self, name: str) -> Iterator[None]:
-        """Time a step into ``timings`` and mark it done on success."""
+        """Time a step into ``timings`` and mark it done on success; a failure emits ``failed`` and re-raises."""
         t0 = time.perf_counter()
         log.info("step.start", job=self.id, step=name)
         self.emit("step", StepEvent(step=name, state="start").model_dump(exclude_none=True))
-        yield
+        try:
+            yield
+        except BaseException:
+            # every "start" gets a terminal frame; the sidecar still records successful steps only
+            seconds = round(time.perf_counter() - t0, 3)
+            log.info("step.failed", job=self.id, step=name, seconds=seconds)
+            self.emit("step", StepEvent(step=name, state="failed", seconds=seconds).model_dump())
+            raise
         seconds = round(time.perf_counter() - t0, 3)
         tools = versions()
         with self._lock:

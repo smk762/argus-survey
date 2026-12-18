@@ -6,6 +6,99 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
+### Removed
+- **The built-in viewer** (`/viewer`, `server/static/viewer.html`). argus-sightline is survey's UI: it has the map
+  views, the COPC point view and the steps (ADR-0001, `docs/adr/0001-retire-the-built-in-viewer.md`). `/` now
+  redirects to `/docs`; the map-view routes (`/jobs/{id}/web/{kind}`) stay, as sightline uses them. The viewer's
+  INVARIANTS rows (CDN integrity, module pins, HTML sinks) are replaced by one: the service serves no HTML page
+  (`test_rules::test_the_service_serves_no_pages`). The README screenshot of the viewer is removed.
+
+### Changed
+- **argus-cortex 0.19 → 0.22**, pinned (`>=0.22.0,<0.23`; base dependency and the `server` extra).
+- **compose no longer mounts the suite settings file.** `survey` and `serve` drop the `/etc/argus` mount and `group_add: ["8120"]` added in 0.3.0. Survey reads its settings from its own environment only (no peer URL, GPU broker or store), and `suite.env` holds other services' credentials, which a container that runs steps without authentication shouldn't be able to read. Nothing changes for a host that sets survey's variables in `.env`. A host that put `SURVEY_*` values only in `suite.env` was never read, since survey doesn't call `settings.apply()`.
+- CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
+- **argus-cortex 0.18 → 0.19**, pinned `>=0.19,<0.20` (base dependency and the `server` extra). The local
+  `models.utcnow()` is gone: jobs, tools, the report and `JobSidecar`'s timestamps use argus-cortex's `utc_now()`,
+  the same aware-UTC `datetime`, so `job.json` and the wire schema are unchanged (#87).
+- **Wire:** the SSE `step` event's `state` can be `failed`: a (sub-)step whose body raised now sends a terminal frame
+  after its `start` (the stream's `error` event still follows). `job.json` is unchanged; the committed
+  `schema/survey-wire.schema.json` is regenerated, its `step` event's `state` enum now `start|done|failed`
+  (`test_wire::test_committed_schema_is_current` holds it to the models), so argus-sightline should regenerate its
+  types from it (`npm run wire:local`, or `wire:pull` after the tag).
+
+### Security
+- **The API names files under its roots, not the host's layout.** `GET /jobs/{id}` and every SSE frame rewrite the
+  data root to `$SURVEY_DATA_DIR` and the jobs root to `$SURVEY_JOBS_DIR`, in `inputs[].path`, recorded argv, PDAL
+  pipelines and error messages alike. `job.json` on disk keeps every path exact: it is the provenance record.
+  **Wire:** `inputs[].path` is `$SURVEY_DATA_DIR/…` over the API when the file is under the data root (described
+  in the regenerated schema; no field changes). argus-sightline shows only the file name, so nothing changes there.
+  `report.html` is a product and keeps its command log exact.
+- **The conda lock pins every package by sha256.** `env/geo-linux-64.lock` carried md5 fragments only (collision-broken).
+  `env/lock.sh` now writes `#sha256:` for each package, hashed from the archive micromamba downloaded and checked, and
+  cross-checked against the channel's sha256 when it publishes one; `env/lock.sh --rehash` re-pins the current lock
+  without re-resolving. The lock is regenerated that way: the same 199 packages in the same order, 198 of them
+  matching anaconda.org's published sha256 (it publishes none for libcrc32c 1.1.2, which matches the old md5).
+  micromamba installs a malformed fragment (`#sha256:null`) unchecked, so `test_dockerfile_pins` checks each line's form.
+- **Products open sandboxed.** HTML and SVG products (the report, the profile SVG) open inline from the API's origin;
+  every product response now carries `Content-Security-Policy: sandbox; default-src 'none'` (inline CSS and data:
+  images allowed) and `nosniff`, so markup that slipped past the generators' escaping can't run script as that origin.
+- **Viewer modules are hash-pinned.** three, OrbitControls, copc and laz-perf, and what they import (three.core.js,
+  cross-fetch), are pinned in the import map's `integrity` table; the laz-perf wasm is fetched with its SHA-384 and
+  handed to laz-perf, which fetches nothing itself. A browser that supports import-map integrity (Chrome 127+) refuses
+  a CDN file that changed. `test_rules` checks every module, prefix import and CDN URL in the module script is pinned.
+- **Viewer builds its DOM from elements.** No `innerHTML` is left: the info panel, layer toggles and job list use
+  `textContent` and `new Option`, and `test_rules` refuses any HTML sink (`innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `document.write`, `srcdoc`, …) rather than looking for particular variable names.
+  `test_rules` treats protocol-relative (`//cdn/x`) and whitespace-padded URLs as external when checking SRI.
+
+### Fixed
+- **Server:** a step whose worker thread can't start (thread exhaustion) frees its job, which answered 409 "already
+  processing" until a restart. Parallel tiles' SSE `command` frames are sent in `index` order.
+- **Volume:** `difference_bands.tif` is removed when `gdal raster calc` itself fails part-way, too.
+- **Lock:** `env/lock.sh` runs with `pipefail` and writes a temp file it moves into place, so a failed
+  `micromamba env export` fails the script instead of leaving a truncated `geo-linux-64.lock`.
+- **Tests:** the micromamba pin guard reads commands, not text (a commented-out check, a hash only mentioned, or a pipe
+  into any tar no longer passes); the dependabot guard finds `updates:` on the first line and `default-days` among a
+  cooldown's other keys, including a `- cooldown:` that starts its entry; the changelog guard flags a version with
+  no category heading.
+- **Wire docs:** `ZoneVolume` no longer says all its values are positive: `net_m3` and `ground_net_m3` are signed.
+- **Release:** a re-run after `publish-image` or `github-release` failed gets past PyPI (`skip-existing: true` on both
+  publish steps), so the GitHub Release for that tag is still created; before, PyPI's "file already exists" failed
+  `publish-pypi` and skipped it. `release.yml` is read-only at the top level: `id-token: write` moves to the two
+  publish jobs. `test_rules` checks `.yaml` workflows as well as `.yml`, and refuses `write-all`, `read-all` or any
+  write scope in a workflow's top-level `permissions:`.
+- **Viewer:** colouring a cloud whose 2–98 % height or intensity range is flat no longer divides by zero (`ramp(NaN)`
+  threw, and the cloud never rendered behind a misleading "Could not stream points").
+- **Viewer:** `?api=` is accepted only as an http(s) URL (anything else falls back to the page's origin), and the
+  profile image and CSV link are built as elements: a crafted `?api=` could break out of the `innerHTML` attribute
+  it was pasted into (DOM XSS).
+- **Tests:** the repo guards read what they claim to: quoted `uses:` refs and composite actions are pin-checked, and
+  an empty scan fails; each dependabot entry is read on its own whatever key it starts with; CDN tags are parsed
+  (single-quoted and bare attributes too) and an integrity value must decode to a full SHA-384/512 digest.
+- **Profile:** a drawn line of one repeated position (a double-click sends the same spot twice) is refused with
+  "at least two distinct positions" instead of running a profile of nothing; the viewer no longer adds a vertex where
+  the last one is, so a double-click ends the line without duplicating it.
+- **Volume:** the intermediate `difference_bands.tif` (six Float64 bands of the grid) is removed when zonal-stats
+  fails, not only when it succeeds.
+- **Build:** a failed removal of an unloadable PDAL plugin fails the image build instead of being ignored.
+- **CI:** `ci.yml` and `suite.yml` declare `permissions: contents: read`, so their token no longer inherits the
+  repository default; `test_rules` checks every workflow has a top-level block. INVARIANTS.md citations name their
+  tests (`module::*` only proved the file existed).
+- **Runner:** a tool that ran and printed bytes that aren't UTF-8 (a latin-1 path in metadata, say) is a command
+  that ran, with its real exit code and output (undecodable bytes become U+FFFD). It was recorded as not run (exit 126).
+- **Units:** a CRS axis in an angle or scale unit has no metre factor, in PROJJSON's object form as in its shorthand,
+  so a radian or "unity" axis (factor 1 to its own base) can no longer pass the metres check.
+- **Viewer:** switching jobs while one is still loading no longer mixes the two jobs' layers ("source already
+  exists"); a profile's result goes to the job it was drawn on. Each point-cloud Load releases the last one's WebGL
+  context, geometry and resize observer, and overlapping Loads keep only the newest. Big COPC files are read past the
+  root hierarchy page, coarse levels first up to the point budget, and the log says when a cloud is partial.
+- **Build:** micromamba is fetched as the pinned conda-forge package and checked against its sha256 before it is
+  unpacked (Dockerfile and `env/lock.sh`).
+- **CI:** the release-PR gate also requires the PR's head to be this repository, so a fork's own `dev` branch can't
+  pass it.
+
 ## [0.3.0] - 2026-12-02
 
 ### Changed
@@ -30,7 +123,8 @@ All notable changes to this project are documented here. The format follows
 - **`run` honours `force`:** `POST /jobs/{id}/run` accepted `"force": true` but dropped it, so re-running an ingested job was refused ("already ingested") and Sightline's redo from the capture panel never worked. `argus-survey run` gains `--force` to match `ingest`.
 - **`doctor` NAD83(2011) → NAVD88 check** (#69): with no extent, `select_operation` passed no spatial test, and projinfo's default (`contains`, against the CRSs' own areas of use) dropped the CONUS-only GEOID18 operation. It passes `intersects` again when there is no bbox; `contains` still applies to the data's extent.
 
-### Fixed (ai-code-auditor: 20 findings)
+From the ai-code-auditor review (20 findings):
+
 - **Safety:** a CRS definition must be spelled like one: an authority code (`EPSG:7850+5711`), an OGC URN, WKT, PROJJSON or a PROJ string. GDAL opens anything else as a file and fetches `http(s)://` URLs, so a path or URL given as a CRS was a local file read or an outbound request; `+init=` may only name `authority:code`. CRS *names* (`"GDA2020 / MGA zone 50"`) are no longer accepted.
 - **Datums:** with the data's extent known, operation candidates must be valid over the whole of it (`projinfo --spatial-test contains`, was `intersects`). `--operation` ignores surrounding whitespace. A point `gdaltransform` can't place no longer aborts the extent lookup. The 2D CRS taken from a compound PROJJSON keeps a `BoundCRS`'s datum shift. Scale factors refuse when `proj -V` answers for fewer points than it was given.
 - **Accuracy:** check points transformed into a geographic job CRS keep 10 decimals (6 was ~0.1 m of latitude).
@@ -42,7 +136,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.2.0] - 2026-11-19
 
-### Fixed (ai-code-auditor sweep: 73 findings fixed, 12 closed as not applicable)
+### Fixed
+
+From the ai-code-auditor sweep (73 findings fixed, 12 closed as not applicable):
+
 - **QA density and gaps:** a covered cell with no points became `-9999 / cell_area` (a large negative "density" at 0.5 m, silently dropped at 1 m), because `gdal raster calc` does not propagate nodata. Empty covered cells now count as zero-density gaps, so gap % can read higher than before, correctly.
 - **Accuracy:** blunder screening without a class target (every VVA, and an NVA without `--class-cm`) tests each residual against 3 × the RMSE of the group's *other* residuals (leave-one-out); with the group's own RMSE a blunder could never be flagged in a group of 9 or fewer. Groups under 3 points are not screened, and the report says so. NVA pass/fail is judged at the printed 0.1 cm, so 7.0 cm meets a 7 cm class. Check-point CSV errors name the row; short rows, non-finite coordinates and cct's per-point error lines raise a clear error.
 - **Datums:** vertical datums without EPSG codes are compared by name in volume/cut-fill (two code-less datums used to pass unchecked); `--design-vertical`/`--base-vertical` accept `ellipsoidal`. Coordinate epochs (`EPSG:x@epoch`, PROJJSON `CoordinateMetadata`) are recorded instead of refused. Oblique Mercator (Hotine) working CRSs are accepted. `--operation` falls through to a matching candidate whose grids are on disk. Scale factors read ellipsoid axes in their own units (Clarke's feet) and handle spheres.
@@ -51,8 +148,7 @@ All notable changes to this project are documented here. The format follows
 - Smaller fixes: DoD figure saturation scales with the LoD; web overlays are capped on the longer side and small rasters are not upscaled; `grid.snap` never puts the origin above the minimum; north-up checks refuse flipped rasters; NaN/Inf nodata is read; ENVI byte order is taken from the header; `profile` keeps one sidecar entry matching its files; profile ticks always terminate.
 
 ### Changed
-- **Wire:** `res`, `interval` and `density_res` have a minimum of 0.01 m (API and CLI); `dsm_method` is `idw|max` and `chm_method` `max|radius`; `index` is ≥ 0. argus-sightline must regenerate its types.
-
+- **Breaking (wire):** requests 0.1.x accepted are refused (422 from the API, an error from the CLI): `res`, `interval` or `density_res` above 0 but below 0.01 m, or infinite/NaN; a `dsm_method` other than `idw|max` or a `chm_method` other than `max|radius` (any string passed before); a negative contour `index`. argus-sightline must regenerate its types.
 - **Job ids are checked by argus-cortex's `fs.safe_name`** (argus-cortex 0.8, ai-code-auditor#56): the same rule as before (start alphanumeric, then letters, digits, `.`, `_` or `-`), now matched against the whole string and capped at 128 characters. argus-cortex (pydantic-only without extras) is now a base dependency, pinned `>=0.8,<0.9`, as is the `server` extra's.
 
 ## [0.1.2] - 2026-11-14

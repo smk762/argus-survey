@@ -789,7 +789,7 @@ def serve(
         ),
     ] = None,
 ) -> None:
-    """Start the API and viewer on :8107 (read-only unless processing is allowed)."""
+    """Start the API on :8107 (read-only unless processing is allowed)."""
     try:
         import uvicorn
     except ImportError as exc:  # pragma: no cover
@@ -799,7 +799,7 @@ def serve(
     _configure_logging(True)
     allowed = config.process_allowed(allow_process)
     console.print(
-        f"argus-survey {__version__} on http://{host}:{port}/viewer · "
+        f"argus-survey {__version__} on http://{host}:{port} (reference at /docs) · "
         + ("[yellow]processing ENABLED[/]" if allowed else "read-only")
     )
     uvicorn.run(create_app(cors=cors, allow_process=allowed), host=host, port=port, log_level="info")
