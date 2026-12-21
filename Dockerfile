@@ -96,8 +96,8 @@ RUN extras="$(echo "${EXTRAS}" | tr ',' '\n' | sed 's/^/--extra /')" \
     && uv sync --locked --no-editable --no-cache --python /usr/bin/python3 $extras \
     && argus-survey doctor --strict
 
-ENV SURVEY_DATA_DIR=/data/in \
-    SURVEY_JOBS_DIR=/data/jobs
+ENV ARGUS_SURVEY_DATA_DIR=/data/in \
+    ARGUS_SURVEY_JOBS_DIR=/data/jobs
 
 # Run as uid 1000 (the suite convention), never root. compose.yaml overrides it with ${UID}:${GID} so files in
 # the mounts are yours; a bare `docker run` with no mounts still finds a writable job dir.

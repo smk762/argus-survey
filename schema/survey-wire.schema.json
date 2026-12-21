@@ -1672,7 +1672,7 @@
     },
     "HealthInfo": {
       "additionalProperties": false,
-      "description": "``GET /health``. ``read_only`` is true unless ``SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it.",
+      "description": "``GET /health``. ``read_only`` is true unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it.",
       "properties": {
         "read_only": {
           "title": "Read Only",

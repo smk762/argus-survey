@@ -5,7 +5,7 @@ Routes::
     GET  /health                         argus-cortex's ServiceHealth: {status, service, version, read_only, tools}
                                          plus service_version, started_at, wire, capabilities, checks, build, peer
     GET  /doctor                         the toolchain report
-    GET  /inputs                         point clouds, vectors, rasters and CSVs under SURVEY_DATA_DIR (names only)
+    GET  /inputs                         point clouds, vectors, rasters and CSVs under ARGUS_SURVEY_DATA_DIR (names only)
     GET  /jobs                           {jobs: [JobDigest]}
     GET  /jobs/{id}                      the sidecar (job.json), host roots as $SURVEY_DATA_DIR / $SURVEY_JOBS_DIR
     GET  /jobs/{id}/web/{kind}           map view: raster → {png url, lon/lat corners}; vector → WGS 84 GeoJSON
@@ -15,9 +15,9 @@ Routes::
     GET  /                               redirects to /docs (the OpenAPI reference)
 
 Read-only by default: every POST is refused (403) by the shared
-:class:`argus_cortex.server.WriteGuard` unless ``SURVEY_ALLOW_PROCESS`` is truthy, and
+:class:`argus_cortex.server.WriteGuard` unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is truthy, and
 ``/health.read_only == not allow_process``. Clients name inputs relative to
-``SURVEY_DATA_DIR`` (resolved by :func:`~argus_survey.config.resolve_under_root`, so
+``ARGUS_SURVEY_DATA_DIR`` (resolved by :func:`~argus_survey.config.resolve_under_root`, so
 ``../`` and symlinks out are refused) and products by ``(job_id, kind)``; no route takes a
 filesystem path. A drawn profile line or volume polygon arrives as GeoJSON, not as a file.
 """
@@ -70,7 +70,9 @@ from argus_survey.models import (
 )
 from argus_survey.tools import ToolError, versions
 
-PROCESS_REFUSAL = "processing is disabled on this host (set SURVEY_ALLOW_PROCESS=1 to enable POST /jobs/{id}/{step})"
+PROCESS_REFUSAL = (
+    "processing is disabled on this host (set ARGUS_SURVEY_ALLOW_PROCESS=1 to enable POST /jobs/{id}/{step})"
+)
 INPUT_KINDS = {
     "points": (".las", ".laz", ".e57"),
     "vectors": (".geojson", ".json", ".gpkg", ".shp", ".fgb"),

@@ -47,7 +47,7 @@ Module docstrings say what each file does. What they don't:
 
 1. **No silent datums.** Every job records horizontal CRS, vertical CRS (or `null` + an explicit `vertical_assumed` reason), geoid model, epoch where relevant, and units. Without a vertical CRS, height-dependent steps refuse unless `--assume-vertical EPSG:xxxx` is given, and the assumption is recorded and shown in red in the report.
 2. **Record, don't assume.** Every PDAL pipeline JSON and every GDAL/PROJ argv goes into the sidecar in run order, with tool versions. Every input is pinned by SHA256 and size.
-3. **Paths from clients are names under a root.** The API resolves inputs under `SURVEY_DATA_DIR` (`resolve_under_root`); artifacts are addressed by `(job_id, kind)`.
+3. **Paths from clients are names under a root.** The API resolves inputs under `ARGUS_SURVEY_DATA_DIR` (`resolve_under_root`); artifacts are addressed by `(job_id, kind)`.
 4. **Numbers come with their uncertainty.** A volume carries the surface resolution, each surface's void %, and the method. An accuracy statement says how many check points, how many fell outside coverage, and which standard/edition.
 5. **Never overwrite inputs.** Outputs go into the job dir.
 6. **One subprocess runner.** All PDAL/GDAL/PROJ calls go through `tools.run` (logs, times, captures stderr, appends to the sidecar); a non-zero exit raises `ToolError` with the argv and stderr tail.
