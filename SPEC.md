@@ -43,7 +43,7 @@ Relationship to the suite: it is a standalone peer. Its rasters are plain GeoTIF
 | CRS engine | PROJ (`projinfo`, `cs2cs` for checks), via the PDAL/GDAL stack's own PROJ |
 | Python deps | `pydantic>=2.7`, `structlog`; extras `cli` (typer, rich), `server` (fastapi, uvicorn, `argus-cortex[server]`), `dev` (pytest, ruff, httpx). `numpy` only if a step genuinely can't be expressed with the GDAL/PDAL CLIs — say why in a comment |
 | Server | FastAPI on **:8107** (suite ports: lens 8100, curator 8101, quarry 8102, forge 8103, proof 8104, atlas 8105, safelight/darkroom 8106) |
-| Write posture | read-only by default; processing routes opt-in with `SURVEY_ALLOW_PROCESS=1` via `argus_cortex.server.WriteGuard` (copy the pattern from `../argus-atlas/src/argus_atlas/server/app.py`). `/health.read_only == not allow_process` |
+| Write posture | read-only by default; processing routes opt-in with `ARGUS_SURVEY_ALLOW_PROCESS=1` via `argus_cortex.server.WriteGuard` (copy the pattern from `../argus-atlas/src/argus_atlas/server/app.py`). `/health.read_only == not allow_process` |
 | Image | `ubuntu:24.04` + apt `pdal gdal-bin python3-gdal proj-data` (one consistent GDAL/PROJ that PDAL links against). Do **not** layer apt PDAL on `ghcr.io/osgeo/gdal` — two GDALs. Verify the PDAL version (Ubuntu 24.04 ships 2.6.x) has `readers.copc`, `writers.copc`, `filters.smrf`, `filters.csf`, `filters.hag_nn` |
 | CI | standalone `.github/workflows/ci.yml` that apt-installs the same packages (the shared argus-ci workflow has no system-package hook; atlas does the same — copy its ci.yml as the starting point) |
 | Branches | `dev` default (feature PRs); `main` never ahead of `dev`, moved by fast-forward to a CI-passed `dev` commit (or, if protected, a release PR followed at once by a back-merge into `dev`). Tags `vX.Y.ZrcN` / `vX.Y.Z`, each with a CHANGELOG heading |
@@ -53,7 +53,7 @@ Relationship to the suite: it is a standalone peer. Its rasters are plain GeoTIF
 
 1. **No silent datums.** Every job records horizontal CRS, vertical CRS (or `null` + an explicit `vertical_assumed` reason), geoid model, epoch where relevant, and units. If the input has no vertical CRS, refuse height-dependent steps (volumes, contours, accuracy) unless `--assume-vertical EPSG:xxxx` is given; record that it was assumed.
 2. **Record, don't assume.** Every PDAL pipeline JSON and every GDAL argv array goes into the job sidecar, in run order, with tool versions (`pdal --version`, `gdalinfo --version`, PROJ version). Every input file is pinned by SHA256 and size.
-3. **Paths from clients are names under a root.** The API resolves inputs under `SURVEY_DATA_DIR` (port atlas's `resolve_under_root`); artifacts are addressed by `(job_id, kind)`; job ids match `^[A-Za-z0-9][A-Za-z0-9._-]*$`. No route takes a filesystem path.
+3. **Paths from clients are names under a root.** The API resolves inputs under `ARGUS_SURVEY_DATA_DIR` (port atlas's `resolve_under_root`); artifacts are addressed by `(job_id, kind)`; job ids match `^[A-Za-z0-9][A-Za-z0-9._-]*$`. No route takes a filesystem path.
 4. **Numbers come with their uncertainty.** A volume is reported with the surface resolution, the void percentage of each surface, and the method (see §6.5). An accuracy statement says how many check points, how many fell outside coverage, and which standard.
 5. **Never overwrite inputs.** Outputs go into the job dir; the input point cloud is read-only.
 6. **One subprocess runner.** All PDAL/GDAL calls go through one function that logs (structlog), times, captures stderr, and appends to the sidecar; a non-zero exit raises a typed error carrying the argv and stderr tail.
@@ -147,7 +147,7 @@ Single self-contained `report.html`: job summary, CRS record (with a red banner 
 
 ## 7. Server and viewer
 
-- Routes: `GET /health`, `GET /inputs` (point clouds and vectors under the data root), `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/{kind}` (artifacts by kind: `copc`, `dtm`, `dsm`, `chm`, `hillshade`, `contours`, `report`, …, with HTTP range support so COPC streams), and `POST /jobs/{id}/{step}` for each processing step (guarded by `SURVEY_ALLOW_PROCESS`). Long steps run in the background and stream progress frames (SSE), the way atlas streams bake frames.
+- Routes: `GET /health`, `GET /inputs` (point clouds and vectors under the data root), `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/{kind}` (artifacts by kind: `copc`, `dtm`, `dsm`, `chm`, `hillshade`, `contours`, `report`, …, with HTTP range support so COPC streams), and `POST /jobs/{id}/{step}` for each processing step (guarded by `ARGUS_SURVEY_ALLOW_PROCESS`). Long steps run in the background and stream progress frames (SSE), the way atlas streams bake frames.
 - `examples/viewer.html`: MapLibre GL for the raster products and contours; a points panel that streams the job's COPC with a browser COPC reader and renders it (e.g. `copc` npm package + three.js; pin exact versions from cdn.jsdelivr.net, verify they work together). Colour by elevation / class / intensity. A profile line drawn on the map calls `/profile` when processing is allowed. Viewer is static and talks only to the API.
 
 ## 8. Tests

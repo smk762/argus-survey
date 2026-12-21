@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from argus_survey.declared import WORKERS
 from argus_survey.jobs import Job
 from argus_survey.models import Bounds3D, SurveyError
 from argus_survey.tools import CommandSink, pdal_pipeline, run, run_json
@@ -62,8 +63,8 @@ def _cpus() -> int:
 
 
 def default_workers(*, memory: int | None = None, cpus: int | None = None) -> int:
-    """``SURVEY_WORKERS`` if set, else ≤ 4 tiles at once, as many as the CPUs and memory allow."""
-    env = os.environ.get("SURVEY_WORKERS")
+    """``ARGUS_SURVEY_WORKERS`` if set, else ≤ 4 tiles at once, as many as the CPUs and memory allow."""
+    env = WORKERS.get()
     if env and env.isdigit() and int(env) > 0:
         return int(env)
     n = min(MAX_WORKERS, cpus or _cpus())

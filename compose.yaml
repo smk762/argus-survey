@@ -23,8 +23,8 @@ x-survey: &survey
   user: "${UID:-1000}:${GID:-1000}"
   environment: &survey-env
     HOME: /tmp
-    SURVEY_ALLOW_PROCESS: ${SURVEY_ALLOW_PROCESS:-}
-    SURVEY_CORS_ORIGINS: ${SURVEY_CORS_ORIGINS:-}
+    ARGUS_SURVEY_ALLOW_PROCESS: ${ARGUS_SURVEY_ALLOW_PROCESS:-${SURVEY_ALLOW_PROCESS:-}}
+    ARGUS_SURVEY_CORS_ORIGINS: ${ARGUS_SURVEY_CORS_ORIGINS:-${SURVEY_CORS_ORIGINS:-}}
   # Long syntax with create_host_path: false, so a mistyped *_HOST path fails the run instead of
   # docker creating an empty root-owned directory that the container (your uid) cannot write.
   volumes:

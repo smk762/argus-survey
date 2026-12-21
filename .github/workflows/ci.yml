@@ -48,6 +48,8 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --all-extras --python ${{ matrix.python-version }}
       - run: uv run --no-sync pytest --tb=short -q
+      - name: .env.example matches the declared settings
+        run: uv run --no-sync python -m argus_cortex.settings --env-example argus_survey.declared:SETTINGS --check
 
   image-test:
     runs-on: ubuntu-latest

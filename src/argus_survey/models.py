@@ -566,7 +566,7 @@ class ProfileReport(_Model):
     surfaces: list[str]
 
 
-# ── API request bodies (inputs are names under SURVEY_DATA_DIR) ────────────────
+# ── API request bodies (inputs are names under ARGUS_SURVEY_DATA_DIR) ────────────────
 
 
 class IngestBody(_Model):
@@ -686,7 +686,7 @@ class EmptyBody(_Model):
 
 
 class HealthInfo(_Model):
-    """``GET /health``. ``read_only`` is true unless ``SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it."""
+    """``GET /health``. ``read_only`` is true unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it."""
 
     status: Literal["ok"] = "ok"
     service: Literal["argus-survey"] = "argus-survey"

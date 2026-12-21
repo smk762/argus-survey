@@ -9,19 +9,19 @@ defined in one JSON Schema,
 ## Read-only by default
 
 Every `POST` is refused with `403` and
-`{"detail": "processing is disabled on this host (set SURVEY_ALLOW_PROCESS=1 …)"}` unless `SURVEY_ALLOW_PROCESS`
-is `1`, `true`, `yes` or `on`. `GET /health` reports the posture as `read_only` (`not SURVEY_ALLOW_PROCESS`), and
+`{"detail": "processing is disabled on this host (set ARGUS_SURVEY_ALLOW_PROCESS=1 …)"}` unless `ARGUS_SURVEY_ALLOW_PROCESS`
+is `1`, `true`, `yes` or `on`. `GET /health` reports the posture as `read_only` (`not ARGUS_SURVEY_ALLOW_PROCESS`), and
 clients disable their write controls on it. A read never changes a job: map views are cached under
 `<job>/.web/` and are not recorded in `job.json`.
 
 Clients never send filesystem paths:
 
-- **Inputs** are names relative to `SURVEY_DATA_DIR` (`/data/in` in the image), resolved under that root. A name
+- **Inputs** are names relative to `ARGUS_SURVEY_DATA_DIR` (`/data/in` in the image), resolved under that root. A name
   that escapes it is refused (`400`), and one that doesn't exist is `404`. `GET /inputs` lists what is there.
-- **Jobs** are ids matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, under `SURVEY_JOBS_DIR`.
+- **Jobs** are ids matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, under `ARGUS_SURVEY_JOBS_DIR`.
 - **Products** are addressed by `(job id, kind)`.
 
-`serve --cors` allows the origins in `SURVEY_CORS_ORIGINS` (default `http://localhost:3000`) and exposes the
+`serve --cors` allows the origins in `ARGUS_SURVEY_CORS_ORIGINS` (default `http://localhost:3000`) and exposes the
 `Range` headers that COPC streaming needs.
 
 ## Routes
@@ -30,7 +30,7 @@ Clients never send filesystem paths:
 |---|---|
 | `GET /health` | `HealthInfo`: `{status, service, version, read_only, tools}`, inside the Argus suite's `ServiceHealth` body (argus-cortex), which adds `service_version`, `started_at`, `wire` (`survey_version`, the `job.json` schema version), `capabilities`, `checks`, `build` and `peer`. `status` is always `ok` and the route always answers `200`: no dependency check is registered, and a missing tool shows as `null` in `tools` and in full at `GET /doctor`. Not listed in `/openapi.json` |
 | `GET /doctor` | the toolchain report, as `argus-survey doctor`, plus `ok` |
-| `GET /inputs` | `{points, vectors, rasters, tables}`: names under `SURVEY_DATA_DIR`, by file type |
+| `GET /inputs` | `{points, vectors, rasters, tables}`: names under `ARGUS_SURVEY_DATA_DIR`, by file type |
 | `GET /jobs` | `{jobs: [JobDigest]}` |
 | `GET /jobs/{id}` | the sidecar (`job.json`); see [Provenance](provenance.md). Paths under the host's data and jobs roots read `$SURVEY_DATA_DIR/…` and `$SURVEY_JOBS_DIR/…`, in `inputs`, recorded argv and pipelines alike (SSE frames too); `job.json` on disk keeps them exact |
 | `GET /jobs/{id}/{kind}` | a product by kind (`copc`, `dtm`, `report`, …), with HTTP Range (`206`), so COPC readers stream it. `404` if the job has no such product, `410` if it is recorded but missing on disk |
