@@ -25,6 +25,7 @@ from typing import Any
 import structlog
 from argus_cortex import utc_now
 from argus_cortex.fs import PathRefused, safe_name
+from argus_cortex.hashing import sha256_file
 from pydantic import ValidationError
 
 from argus_survey import __version__
@@ -39,7 +40,7 @@ from argus_survey.models import (
     SurveyError,
     WarningEvent,
 )
-from argus_survey.tools import sha256_file, versions
+from argus_survey.tools import versions
 
 log = structlog.get_logger(__name__)
 

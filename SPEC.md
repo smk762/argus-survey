@@ -36,7 +36,7 @@ Relationship to the suite: it is a standalone peer. Its rasters are plain GeoTIF
 | Decision | Choice |
 |---|---|
 | Name / import / CLI | `argus-survey` / `argus_survey` / `argus-survey` |
-| Scaffold | `uvx copier copy gh:smk762/argus-pkg-template .` (or `../argus-pkg-template` locally): `has_cli=true`, `has_server=true`, `python_min=3.11`, `ruff_pin=0.15.16` |
+| Scaffold | `uvx copier copy gh:smk762/argus-pkg-template .` (or `../argus-pkg-template` locally): `has_cli=true`, `has_server=true`, `python_min=3.12`, `ruff_pin=0.15.16` |
 | Licence | MIT; versions from git tags via `hatch-vcs` (`_version.py` generated, never hand-edited) |
 | Point engine | **PDAL CLI** (`pdal pipeline`, `pdal info`) as a subprocess, pipelines as JSON. PDAL is a **system package, never pip** (no `pdal` Python bindings, no `laspy`) |
 | Raster engine | **GDAL CLI** (`gdalinfo -json`, `gdal_calc.py`, `gdal_contour`, `gdaldem`, `gdalwarp`, `gdallocationinfo`) as a subprocess. System package, never pip. **No rasterio** |

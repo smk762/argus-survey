@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import structlog
+from argus_cortex.hashing import sha256_file
 
 from argus_survey import crs as crs_mod
 from argus_survey.jobs import Job
@@ -49,7 +50,7 @@ from argus_survey.models import (
 )
 from argus_survey.scale import scale_factors
 from argus_survey.tiling import untwine
-from argus_survey.tools import CommandSink, pdal_pipeline, run_json, sha256_file
+from argus_survey.tools import CommandSink, pdal_pipeline, run_json
 
 log = structlog.get_logger(__name__)
 

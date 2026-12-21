@@ -21,13 +21,15 @@ import math
 import shutil
 from pathlib import Path
 
+from argus_cortex.hashing import sha256_file
+
 from argus_survey import crs as crs_mod
 from argus_survey import grid as grid_mod
 from argus_survey import rasters
 from argus_survey.jobs import Job
 from argus_survey.models import SIDECAR_NAME, ChangeReport, GridSpec, SurveyError
 from argus_survey.qa import raster_srs
-from argus_survey.tools import run, sha256_file
+from argus_survey.tools import run
 from argus_survey.vectors import read_polygons, write_zones
 from argus_survey.volume import difference_volumes
 
