@@ -162,6 +162,10 @@ def test_inline_products_are_sandboxed(roots, kind: str, name: str, body: str) -
     csp = [d.strip() for d in r.headers["content-security-policy"].split(";")]
     assert "sandbox" in csp and "default-src 'none'" in csp  # no allow-scripts, no allow-same-origin
     assert not any("script-src" in d or "allow-" in d for d in csp)
+    # the whole header, as CHANGELOG 0.4.0 documents it: the report's inline CSS and data: thumbnails still show
+    assert r.headers["content-security-policy"] == (
+        "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+    )
     assert r.headers["x-content-type-options"] == "nosniff"
 
 

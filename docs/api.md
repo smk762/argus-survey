@@ -14,6 +14,13 @@ is `1`, `true`, `yes` or `on`. `GET /health` reports the posture as `read_only` 
 clients disable their write controls on it. A read never changes a job: map views are cached under
 `<job>/.web/` and are not recorded in `job.json`.
 
+**The API has no authentication.** `ARGUS_SURVEY_ALLOW_PROCESS` is the only gate on the process routes: with it on,
+anyone who can reach the port can start PDAL, GDAL and PROJ runs and write under the jobs directory. So turn it on
+only where the listener is loopback or a network you trust. `argus-survey serve` binds `127.0.0.1` unless `--host`
+says otherwise, and compose publishes the port on `${SURVEY_BIND:-127.0.0.1}`. To offer processing beyond the host,
+keep that bind and put an authenticating reverse proxy in front; don't set `SURVEY_BIND` or `--host` to a routable
+address with the flag on.
+
 Clients never send filesystem paths:
 
 - **Inputs** are names relative to `ARGUS_SURVEY_DATA_DIR` (`/data/in` in the image), resolved under that root. A name

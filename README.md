@@ -166,6 +166,9 @@ alongside the grid values.
 warning, and the result). Inputs are named relative to `ARGUS_SURVEY_DATA_DIR`; products are fetched by
 `(job id, kind)` with HTTP range support, so a client streams the COPC straight from the API.
 
+The API has **no authentication**: with processing enabled, anyone who can reach the port can run steps. It binds
+`127.0.0.1` by default (`serve --host`, compose's `SURVEY_BIND`); keep it there, or behind an authenticating proxy.
+
 Routes, request bodies, SSE events and error codes are in [HTTP API](https://github.com/smk762/argus-survey/blob/main/docs/api.md). The request
 bodies, `HealthInfo`, the SSE payloads and `job.json` are all in one JSON Schema,
 [`schema/survey-wire.schema.json`](https://github.com/smk762/argus-survey/blob/main/schema/survey-wire.schema.json) (regenerate with `argus-survey schema`);

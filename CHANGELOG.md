@@ -53,8 +53,10 @@ All notable changes to this project are documented here. The format follows
   matching anaconda.org's published sha256 (it publishes none for libcrc32c 1.1.2, which matches the old md5).
   micromamba installs a malformed fragment (`#sha256:null`) unchecked, so `test_dockerfile_pins` checks each line's form.
 - **Products open sandboxed.** HTML and SVG products (the report, the profile SVG) open inline from the API's origin;
-  every product response now carries `Content-Security-Policy: sandbox; default-src 'none'` (inline CSS and data:
-  images allowed) and `nosniff`, so markup that slipped past the generators' escaping can't run script as that origin.
+  every product response now carries
+  `Content-Security-Policy: sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'` (the last two are
+  what let the report keep its inline CSS and embedded `data:` thumbnails) and `nosniff`, so markup that slipped
+  past the generators' escaping can't run script as that origin.
 - **Viewer modules are hash-pinned.** three, OrbitControls, copc and laz-perf, and what they import (three.core.js,
   cross-fetch), are pinned in the import map's `integrity` table; the laz-perf wasm is fetched with its SHA-384 and
   handed to laz-perf, which fetches nothing itself. A browser that supports import-map integrity (Chrome 127+) refuses
@@ -208,7 +210,7 @@ First release, published to PyPI and GHCR.
 - Viewer (`/viewer`): MapLibre map of surfaces, density, change, contours and coverage; the classified cloud streamed from the COPC (copc.js + laz-perf + three.js) coloured by elevation/class/intensity; job CRS and warnings; profile drawing when processing is allowed.
 - Docs: README walkthrough on public USGS 3DEP data (`make sample`), WA datum table, runbook, data sources, argus-atlas showcase. `make demo`/`up`/`down`.
 - Ingest refuses geographic and Web Mercator working CRSs (Mercator metres are not ground metres).
-- API on :8107 (`argus-survey serve`, compose `serve`): health, doctor, inputs, jobs, products by kind with HTTP Range (COPC streams), web map views (Web Mercator PNG + corners, WGS 84 GeoJSON), and `POST /jobs/{id}/{step}` for every step streaming Server-Sent Events. Read-only unless `SURVEY_ALLOW_PROCESS`; inputs are names under `SURVEY_DATA_DIR`.
+- API on :8107 (`argus-survey serve`, compose `serve`): health, doctor, inputs, jobs, products by kind with HTTP Range (COPC streams), web map views (Web Mercator PNG + corners, WGS 84 GeoJSON), and `POST /jobs/{id}/{step}` for every step streaming Server-Sent Events. Read-only unless `SURVEY_ALLOW_PROCESS`; inputs are names under `SURVEY_DATA_DIR`. The API has no authentication: with the flag set, anyone who can reach the port can run steps, so set it only on a loopback or otherwise trusted listener (`docs/api.md`, "Read-only by default").
 - Docs: README API route table, step names and body models (pointing at the wire schema); how check points are split into NVA/VVA; the 0.10 m default LoD; `synth DIR --kit` syntax; which commands take `--job`/`--out`. SPEC.md marked as the historical v0 brief, with where it diverges.
 
 ## [0.1.0rc1] - 2026-10-31
