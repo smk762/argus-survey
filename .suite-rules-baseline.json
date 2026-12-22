@@ -63,19 +63,7 @@
   {
    "rule": "entrypoints-on-top",
    "path": "src/argus_survey/cli.py",
-   "text": "\"\"\"``argus-survey`` \u2014 the Typer CLI.",
-   "count": 1
-  },
-  {
-   "rule": "inter-path-join",
-   "path": "src/argus_survey/jobs.py",
-   "text": "return self.dir / name",
-   "count": 1
-  },
-  {
-   "rule": "inter-path-join",
-   "path": "src/argus_survey/tools.py",
-   "text": "candidate = root / name",
+   "text": "\"\"\"``argus-survey`` — the Typer CLI.",
    "count": 1
   }
  ]

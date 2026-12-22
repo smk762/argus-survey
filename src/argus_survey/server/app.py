@@ -284,7 +284,10 @@ def create_app(
         p = j.sidecar.products.get(kind)
         if p is None:
             raise HTTPException(404, f"job {job_id!r} has no {kind!r} (has: {', '.join(sorted(j.sidecar.products))})")
-        path = j.path(p.path)
+        try:
+            path = j.path(p.path)
+        except SurveyError as exc:  # job.json names a file outside the job dir
+            raise HTTPException(404, str(exc)) from exc
         if not path.is_file():
             raise HTTPException(410, f"{p.path} is recorded but missing on disk")
         media = MEDIA.get(path.suffix.lower(), "application/octet-stream")
@@ -502,14 +505,20 @@ def create_app(
             raise HTTPException(422, str(exc)) from exc
         if not is_safe_id(job_id):
             raise HTTPException(400, f"invalid job id {job_id!r}")
-        try:
-            j = store.open(job_id, create=creates)
-        except SurveyError as exc:
-            raise HTTPException(404, str(exc)) from exc
+        # Take the job before reading it: a sidecar read while another step runs is stale once that step ends,
+        # and the first save() from it would drop that step's products, steps and commands.
         with busy_lock:
             if job_id in busy:
                 raise HTTPException(409, f"job {job_id!r} is already processing")
             busy.add(job_id)
+        try:
+            j = store.open(job_id, create=creates)
+        except BaseException as exc:  # nothing runs, so nothing else would free the job
+            with busy_lock:
+                busy.discard(job_id)
+            if isinstance(exc, SurveyError):
+                raise HTTPException(404, str(exc)) from exc
+            raise
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()

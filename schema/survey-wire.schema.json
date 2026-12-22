@@ -1537,6 +1537,10 @@
         },
         "method": {
           "default": "smrf",
+          "enum": [
+            "smrf",
+            "csf"
+          ],
           "title": "Method",
           "type": "string"
         },
@@ -2704,6 +2708,10 @@
         },
         "method": {
           "default": "smrf",
+          "enum": [
+            "smrf",
+            "csf"
+          ],
           "title": "Method",
           "type": "string"
         },

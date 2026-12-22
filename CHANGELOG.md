@@ -17,6 +17,30 @@ All notable changes to this project are documented here. The format follows
   their names, and so do the `$SURVEY_DATA_DIR` / `$SURVEY_JOBS_DIR` placeholders the API writes into paths
   (clients read them).- **argus-cortex 0.22 → 0.23** (`>=0.23.0,<0.24`; base dependency and the `server` extra) and **argus-ci v1.3.0 → v1.4.0**. argus-cortex 0.23 needs Python 3.12, so **`requires-python` is now `>=3.12`** (3.11 dropped from CI and the classifiers). `tools.sha256_file` is replaced by `argus_cortex.hashing.sha256_file` (same digest and errors). The new suite-rules hits are baselined.
 
+### Fixed
+- **A request takes the job before it reads `job.json`.** `POST /jobs/{id}/{step}` loaded the sidecar and only then
+  checked that no step was running. A request that arrived while a step was finishing could read the old sidecar,
+  pass the check once that step ended, and save its stale copy over the finished step's products, steps and
+  commands. The job is now taken first (409 if a step is running) and read afterwards; a job that can't be opened
+  is given back.
+- **Wire:** `GroundBody.method` and `RunBody.method` are `smrf` or `csf`, the same enum `GroundReport.method`
+  records (one shared type). Any other value is now a 422 on the request; it used to be accepted and fail in the
+  step. `schema/survey-wire.schema.json` is regenerated (the two request `method` fields gain the enum; `job.json`
+  is unchanged), so argus-sightline should regenerate its types (`npm run wire:local`, or `wire:pull` after the tag).
+
+### Security
+- **A product's file is one of the job's own.** `Job.path()` refuses a name that leaves the job dir (`..`, an
+  absolute path, a symlink out), so a `job.json` edited to name another file can't have it served by
+  `GET /jobs/{id}/{kind}` (now a 404), hashed as a product, or unlinked by a re-ingest or re-export.
+  `tools.find_grid()` takes a bare grid name only: one with a separator or `..` is in no PROJ search path.
+- **`env/lock.sh` pins no archive it could not check.** A package whose channel record had no sha256 (or no record
+  at all) was pinned by the hash of whatever was downloaded. A fresh resolve now stops there; `--rehash` compares
+  each archive with the old lock's own hash (sha256, or md5 for an old lock) and stops when there is none.
+- The repo guards read more closely: the micromamba download must be the curl that writes the file that is checked,
+  and a `sha256sum -c` whose failure is thrown away (`|| true`, `;`, `set +e`) counts as no check; `skip-existing`
+  counts only inside the publish step's `with:`; the dependabot cooldown guard reads CRLF files and flow-style
+  `cooldown: {default-days: 7}`.
+
 ## [0.4.0] - 2026-12-18
 
 ### Removed

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -190,3 +191,16 @@ def test_output_that_is_not_utf8_is_still_a_run_command() -> None:
     proc = tools.run([sys.executable, "-c", code], step="t", sink=records.append)
     assert proc.stdout == "caf\ufffd\n"
     assert [r.returncode for r in records] == [0]
+
+
+@pytest.mark.parametrize("name", ["../outside.tif", "sub/../../outside.tif", "..", ""])
+def test_a_grid_is_a_bare_name_in_a_search_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """A grid name comes out of PROJ's operation text: one that walks out of the search paths is no installed grid."""
+    proj = tmp_path / "share" / "proj"
+    proj.mkdir(parents=True)
+    (proj / "au_ga_AUSGeoid2020_20180201.tif").write_bytes(b"grid")
+    (tmp_path / "share" / "outside.tif").write_bytes(b"not a grid")
+    monkeypatch.setattr(tools, "proj_search_paths", lambda: (proj,))
+    assert tools.find_grid("au_ga_AUSGeoid2020_20180201.tif") == proj / "au_ga_AUSGeoid2020_20180201.tif"
+    assert tools.find_grid("missing.tif") is None
+    assert tools.find_grid(name) is None

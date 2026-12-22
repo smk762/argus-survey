@@ -17,6 +17,9 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | A POST accepted without `SURVEY_ALLOW_PROCESS` | `test_server::test_process_routes_403_when_read_only` |
 | A GET that changes `job.json` (map views are cached in `<job>/.web/`, never recorded) | `test_server::test_reads_never_change_the_sidecar` |
 | Two steps running on one job at once | `test_server::test_one_step_per_job_at_a_time` (409) |
+| A request that reads `job.json` before it holds the job (it would save a stale copy over a step that finished meanwhile) | `test_server::test_a_request_takes_the_job_before_it_reads_the_sidecar`, `::test_a_job_is_freed_when_it_cannot_be_opened` |
+| A file named by `job.json` outside the job dir served, hashed or unlinked as a product (`..`, an absolute path, a symlink out) | `test_jobs::test_a_job_names_only_files_under_its_own_dir`, `::test_a_product_path_from_the_sidecar_cannot_leave_the_job`, `test_server::test_a_product_named_outside_the_job_is_not_served` |
+| A request for a ground method `job.json` could not record (anything but `smrf` or `csf`) | `test_server::test_an_unknown_ground_method_is_refused_as_a_request` |
 | An input written to | `compose.yaml` mounts `/data/in` `read_only: true`; `test_server::test_run_over_sse_then_read_products` (`tools`: a full run leaves the input's bytes and mtime unchanged) |
 | Tiles merged when their parts don't add up to the source's point count | `test_tiling_units::test_parts_that_miss_points_are_refused_before_the_merge`, `::test_cores_partition_the_padded_extent` |
 | Voids silently counted as zero volume | `test_volumes_analytic::test_voids_refused_unless_allowed` (`tools`) |
@@ -35,6 +38,7 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | A tracked file left out of the Docker build context, or an image that doesn't report its tag | `test_dockerignore::test_build_context_keeps_every_tracked_file`, `::test_git_reads_dockerignore_the_same_way`, `::test_matcher_follows_docker_rules`; `release.yml` "The pushed image reports the tag at /health" |
 | An image whose runtime stage runs as root (no non-root last `USER`) | `test_rules::test_the_image_does_not_run_as_root`, `::test_the_user_guard_reads_stages` |
 | A file the image build downloads (micromamba, datum grids) used before its pinned hash is checked | `test_dockerfile_pins::test_micromamba_is_checked_before_it_is_unpacked`, `::test_the_lock_script_uses_the_same_pinned_micromamba`; the grids by `sha256sum -c env/proj-grids.sha256` |
+| A package pinned in the conda lock when `env/lock.sh` had no hash from outside the archive to check it against (the channel's sha256 on a fresh resolve, the old lock's on `--rehash`) | `test_dockerfile_pins::test_the_lock_script_pins_no_archive_it_could_not_check` |
 | A release tag without its `## [X.Y.Z]` CHANGELOG section | `release.yml` build job, before anything publishes |
 | A CHANGELOG version with a category heading twice | `test_changelog::test_each_version_lists_its_categories_once_each` |
 | Work on `main` that `dev` lacks, or a PR into `main` other than the release PR from `dev` | CI `branches` job |

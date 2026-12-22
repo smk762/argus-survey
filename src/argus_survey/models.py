@@ -23,6 +23,7 @@ SIDECAR_NAME = "job.json"
 # work; anything finer only asks the workers for unbounded rasters or contour levels. The CLI uses the same limits.
 MIN_RES_M = 0.01
 MIN_INTERVAL_M = 0.01
+GroundMethod = Literal["smrf", "csf"]  # ground.ground's filters; requests and the recorded report share it
 DsmMethod = Literal["idw", "max"]  # surfaces.surfaces' choices
 ChmMethod = Literal["max", "radius"]
 
@@ -403,7 +404,7 @@ class QaReport(_Model):
 
 
 class GroundReport(_Model):
-    method: Literal["smrf", "csf"]
+    method: GroundMethod
     preset: str | None = None  # named parameter set (e.g. "stockpile"), already merged into params
     params: dict[str, Any]
     outlier_params: dict[str, Any]
@@ -586,7 +587,7 @@ class QaBody(_Model):
 
 
 class GroundBody(_Model):
-    method: str = "smrf"
+    method: GroundMethod = "smrf"
     preset: str | None = None  # e.g. "stockpile" (SMRF slope 1.0); params override it
     params: dict[str, float | int | bool] = Field(default_factory=dict)
     keep_classes: bool = False
@@ -666,7 +667,7 @@ class ProfileBody(_Model):
 class RunBody(IngestBody):
     res: float = Field(default=0.5, ge=MIN_RES_M, allow_inf_nan=False)
     interval: float = Field(default=0.5, ge=MIN_INTERVAL_M, allow_inf_nan=False)
-    method: str = "smrf"
+    method: GroundMethod = "smrf"
     preset: str | None = None
     fill_voids: int | None = Field(default=None, ge=1)
 

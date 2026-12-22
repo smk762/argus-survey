@@ -167,6 +167,29 @@ def test_the_permissions_guard_reads_every_workflow_and_its_scopes(tmp_path: Pat
     assert top_level_permission_problems(two) == ["top-level id-token: write", "top-level packages: write"]
 
 
+def step_inputs(step: str) -> str:
+    """The body of *step*'s `with:` mapping: the lines indented past its `with:` key, or a `with: {…}` flow map.
+
+    A key of the same name under `env:` or any other sibling is not an input: the action never sees it."""
+    lines = step.splitlines()
+    for i, line in enumerate(lines):
+        flow = re.match(r"^[ \t]*(?:- )?with:[ \t]*\{([^}]*)\}", line)
+        if flow:
+            return "\n".join(f" {pair.strip()}" for pair in flow.group(1).split(","))
+        key = re.match(r"^([ \t]*(?:- )?)with:[ \t]*(?:#.*)?$", line)
+        if not key:
+            continue
+        body = []
+        for child in lines[i + 1 :]:
+            if not child.strip() or child.lstrip().startswith("#"):
+                continue
+            if len(child) - len(child.lstrip()) <= len(key.group(1)):
+                break  # the mapping ended
+            body.append(child)
+        return "\n".join(body)
+    return ""
+
+
 def pypi_publish_without_skip_existing(text: str) -> int:
     """How many `pypa/gh-action-pypi-publish` steps lack `skip-existing: true` in their `with:` block.
 
@@ -177,7 +200,7 @@ def pypi_publish_without_skip_existing(text: str) -> int:
         block = step.group(0)
         if not re.search(r"^[ \t]*(?:- )?uses:\s*['\"]?pypa/gh-action-pypi-publish@", block, re.M):
             continue
-        if not re.search(r"^\s+skip-existing:\s*true\b", block, re.M):
+        if not re.search(r"^\s+skip-existing:\s*true\b", step_inputs(block), re.M):
             bad += 1
     return bad
 
@@ -201,6 +224,23 @@ def test_a_rerun_release_can_get_past_pypi() -> None:
         "      - name: Other\n        with:\n          skip-existing: true\n"
     )
     assert pypi_publish_without_skip_existing(split) == 1
+
+
+def test_skip_existing_counts_only_as_an_input_of_the_step() -> None:
+    """`skip-existing: true` anywhere else in the step (under `env:`, say) is ignored by the action."""
+    publish = "      - name: Publish\n        uses: pypa/gh-action-pypi-publish@abc\n"
+    under_env = publish + "        env:\n          skip-existing: true\n      - run: echo\n"
+    assert pypi_publish_without_skip_existing(under_env) == 1
+    env_then_with = publish + "        env:\n          skip-existing: true\n        with:\n          verbose: true\n"
+    assert pypi_publish_without_skip_existing(env_then_with) == 1
+    after_with = publish + "        with:\n          verbose: true\n        skip-existing: true\n"
+    assert pypi_publish_without_skip_existing(after_with) == 1  # a sibling of `with:`, not inside it
+    with_first = "      - with:\n          skip-existing: true\n        uses: pypa/gh-action-pypi-publish@abc\n"
+    assert pypi_publish_without_skip_existing(with_first) == 0
+    commented = publish + "        with:\n          # why\n          skip-existing: true  # a re-run\n"
+    assert pypi_publish_without_skip_existing(commented) == 0
+    assert pypi_publish_without_skip_existing(publish + "        with: {verbose: true, skip-existing: true}\n") == 0
+    assert pypi_publish_without_skip_existing(publish + "        with: {verbose: true}\n") == 1
 
 
 def final_user(dockerfile: str) -> str | None:
@@ -286,9 +326,15 @@ def test_the_pin_guard_sees_tags_and_branches() -> None:
 
 
 def cooldown_days(entry: str) -> int | None:
-    """``default-days`` inside *entry*'s ``cooldown:`` block, whichever of the block's keys comes first."""
+    """``default-days`` inside *entry*'s ``cooldown:`` block, whichever of the block's keys comes first.
+
+    The block may be a flow mapping on the key's own line (``cooldown: {default-days: 7}``)."""
     lines = entry.splitlines()
     for i, line in enumerate(lines):
+        flow = re.match(r"^[ \t-]*cooldown:[ \t]*\{([^}]*)\}", line)
+        if flow:
+            days = re.search(r"""(?:^|,)\s*["']?default-days["']?\s*:\s*(\d+)\s*(?:,|$)""", flow.group(1))
+            return int(days.group(1)) if days else None
         key = re.match(r"^([ \t-]*)cooldown:[ \t]*(?:#.*)?$", line)
         if not key:
             continue
@@ -305,6 +351,7 @@ def cooldown_days(entry: str) -> int | None:
 
 def dependabot_without_cooldown(text: str) -> list[str]:
     """The `updates:` entries without a cooldown of 7+ days, by ecosystem. An entry may start with any key."""
+    text = text.replace("\r\n", "\n")  # `$` and `^` anchor on \n only: a CRLF file would show no `updates:` at all
     top = re.search(r"^updates:[ \t]*(?:#.*)?$", text, re.M)
     body = text[top.end() :] if top else ""
     first = re.search(r"^([ \t]*)-\s", body, re.M)
@@ -342,6 +389,7 @@ updates:
     cooldown:
       default-days: 3
 """
+    # pip has no cooldown at all; docker has one, but 3 days is under the 7-day floor
     assert dependabot_without_cooldown(text) == ["pip", "docker"]
 
 
@@ -377,6 +425,30 @@ def test_the_cooldown_guard_reads_a_cooldown_that_starts_its_entry() -> None:
     package-ecosystem: npm
 """
     assert dependabot_without_cooldown(text) == ["docker", "npm"]  # npm's default-days is a sibling, not inside
+
+
+def test_the_cooldown_guard_reads_a_file_with_crlf_line_endings() -> None:
+    text = "version: 2\nupdates:\n  - package-ecosystem: pip\n    cooldown:\n      default-days: 7\n"
+    text += "  - package-ecosystem: docker\n    cooldown:\n      default-days: 3\n"
+    assert dependabot_without_cooldown(text) == ["docker"]
+    assert dependabot_without_cooldown(text.replace("\n", "\r\n")) == ["docker"]
+
+
+def test_the_cooldown_guard_reads_a_flow_style_cooldown() -> None:
+    """`cooldown: {default-days: 7}` is the same block written on one line: not a missing cooldown."""
+    text = """updates:
+  - package-ecosystem: pip
+    cooldown: {default-days: 7}
+  - package-ecosystem: docker
+    cooldown: { semver-major-days: 30, "default-days": 14 }  # quoted key, other keys first
+  - package-ecosystem: npm
+    cooldown: {default-days: 3}
+  - package-ecosystem: cargo
+    cooldown: {semver-major-days: 30}
+  - package-ecosystem: gomod
+    cooldown: {not-default-days: 7}
+"""
+    assert dependabot_without_cooldown(text) == ["npm", "cargo", "gomod"]
 
 
 # Survey is a service: its UI is argus-sightline (docs/adr/0001-retire-the-built-in-viewer.md). The API answers with
