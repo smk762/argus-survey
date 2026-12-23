@@ -135,24 +135,27 @@ jobs:
           tags: |
             type=pep440,pattern={{version}}
             type=pep440,pattern={{major}}.{{minor}}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+      # Built and loaded, not pushed: nothing reaches GHCR (the version tag, or :latest on a final) until the image
+      # has answered /health with the tag's version.
+      - name: Build the image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ./Dockerfile
-          push: true
+          load: true
           # The version the image reports comes from the tag, not from git inside the build (#51).
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: argus-survey:candidate
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-      - name: The pushed image reports the tag at /health
+      - name: The built image reports the tag at /health
         # Compared as PEP 440 versions (v0.3.0a1 -> 0.3.0a1). The image has no `packaging` (a dev dependency),
         # so the comparison runs on the runner.
         env:
-          IMAGE: ghcr.io/${{ github.repository_owner }}/argus-survey:${{ steps.meta.outputs.version }}
+          IMAGE: argus-survey:candidate
           WANT: ${{ steps.meta.outputs.version }}
         run: |
           docker run -d --name survey -p 127.0.0.1:8107:8107 "$IMAGE"
@@ -163,16 +166,29 @@ jobs:
             sleep 2
           done
           docker logs survey
+          docker rm -f survey >/dev/null
           got=$(jq -r '.version // empty' <<<"$health")
           echo "image reports ${got:-nothing}, tag is $WANT"
           GOT="$got" uv run --no-project --with packaging python -c \
             "import os, sys; from packaging.version import Version as V; sys.exit(V(os.environ['GOT']) != V(os.environ['WANT']))"
+      # The same build again, every layer from the builder's cache: this pushes the image that was just checked.
+      - name: Push the checked image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
 
   github-release:
     # The GitHub Release is the last step, so it only appears once the version is
     # actually on PyPI. Its notes are this version's CHANGELOG.md section, extracted (and checked) by build.
     runs-on: ubuntu-latest
-    # After the image too, so a release whose image fails its /health check gets no Release.
+    # After the image too, so a release whose image fails its /health check gets no Release (and no pushed image).
     needs: [publish-pypi, publish-image]
     # Explicit, because a TestPyPI failure must not withhold this either: the
     # default condition would skip it, though publish-pypi still ran.
