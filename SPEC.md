@@ -6,7 +6,7 @@
 >
 > - **§2 Image / CI / raster engine**: the image is `ubuntu:26.04` with PDAL, GDAL and PROJ from a pinned
 >   conda-forge lockfile (`env/geo-linux-64.lock`), not apt packages (neither Ubuntu 24.04 nor 26.04 packages PDAL).
->   `gdal_calc.py` and `gdallocationinfo` are replaced by the unified `gdal raster calc` / `pixel-info` CLI.
+>   `gdal_calc.py` and `gdallocationinfo` are replaced by the unified `gdal raster calc` / `pixel-info` CLI, and §2, §6.5 and §6.7 name the replacements.
 > - **§4 and §6.7 Accuracy**: ASPRS Edition 2 reports RMSE only, with no 95 % figure (that was Edition 1);
 >   at least 30 check points are required (not "flag if n < 20").
 > - **§4 and §7 Viewer**: retired. argus-sightline is survey's UI and the API serves no pages (ADR-0001,
@@ -39,7 +39,7 @@ Relationship to the suite: it is a standalone peer. Its rasters are plain GeoTIF
 | Scaffold | `uvx copier copy gh:smk762/argus-pkg-template .` (or `../argus-pkg-template` locally): `has_cli=true`, `has_server=true`, `python_min=3.12`, `ruff_pin=0.15.16` |
 | Licence | MIT; versions from git tags via `hatch-vcs` (`_version.py` generated, never hand-edited) |
 | Point engine | **PDAL CLI** (`pdal pipeline`, `pdal info`) as a subprocess, pipelines as JSON. PDAL is a **system package, never pip** (no `pdal` Python bindings, no `laspy`) |
-| Raster engine | **GDAL CLI** (`gdalinfo -json`, `gdal_calc.py`, `gdal_contour`, `gdaldem`, `gdalwarp`, `gdallocationinfo`) as a subprocess. System package, never pip. **No rasterio** |
+| Raster engine | **GDAL CLI** (`gdalinfo -json`, `gdal raster calc`, `gdal_contour`, `gdaldem`, `gdalwarp`, `gdal raster pixel-info`) as a subprocess. System package, never pip. **No rasterio** |
 | CRS engine | PROJ (`projinfo`, `cs2cs` for checks), via the PDAL/GDAL stack's own PROJ |
 | Python deps | `pydantic>=2.7`, `structlog`; extras `cli` (typer, rich), `server` (fastapi, uvicorn, `argus-cortex[server]`), `dev` (pytest, ruff, httpx). `numpy` only if a step genuinely can't be expressed with the GDAL/PDAL CLIs — say why in a comment |
 | Server | FastAPI on **:8107** (suite ports: lens 8100, curator 8101, quarry 8102, forge 8103, proof 8104, atlas 8105, safelight/darkroom 8106) |
@@ -131,7 +131,7 @@ SMRF default, CSF option; parameters recorded. Ground classification output keep
 `writers.gdal` with explicit `resolution`, `output_type`, `window_size`, `nodata`, and origin snapped to a multiple of the resolution (so two epochs at the same res share a grid). DTM = ground, `idw`; DSM = first returns, `max`; CHM = `filters.hag_nn` then `max`. Fill small voids only if `--fill-voids N` (gdal_fillnodata, max distance N cells); always write a `voids.tif` mask and void % per surface.
 
 ### 6.5 Volumes
-- Computation over a polygon on a raster grid: per-cell `(surface − base) × cell area`, summed separately for positive (fill / above) and negative (cut / below). Implement with `gdal_calc.py` (clip with `gdalwarp -cutline -crop_to_cutline`), sum via `gdalinfo -stats -json` (mean × valid count × cell area) or a documented equivalent. Record void cells inside the polygon; refuse if voids > 5% unless `--allow-voids`.
+- Computation over a polygon on a raster grid: per-cell `(surface − base) × cell area`, summed separately for positive (fill / above) and negative (cut / below). Implement with `gdal raster calc` (clip with `gdalwarp -cutline -crop_to_cutline`), sum via `gdalinfo -stats -json` (mean × valid count × cell area) or a documented equivalent. Record void cells inside the polygon; refuse if voids > 5% unless `--allow-voids`.
 - Bases: `plane` (least-squares plane through the polygon's boundary heights), `lowest-perimeter` (horizontal plane at the minimum boundary height), `surface:<tif>` (another grid, must match the grid exactly — refuse rather than resample silently; offer `--resample` that records it).
 - Output: `volume.json` with cut, fill, net (m³), area (m²), cell size, base description, void %.
 - **Test with an analytic shape** (§8): a synthetic cone or box on a plane, known volume, assert within a tolerance that depends on resolution.
@@ -140,7 +140,7 @@ SMRF default, CSF option; parameters recorded. Ground classification output keep
 Same grid required (§6.4 snapping makes this normal). DoD = later − earlier; cells with |Δ| < LoD set to 0 and shown as "no detectable change"; report gain/loss volumes and areas above LoD. Record both jobs' sidecar digests.
 
 ### 6.7 Accuracy
-Check points CSV (id, x, y, z, optional description) in a stated CRS, transformed to the job CRS (recorded). Sample DTM with `gdallocationinfo -valonly` (bilinear if available, else nearest; record which). Report n, n outside coverage / in voids (excluded and listed), mean error, std, RMSEz, NVA at 95% (1.96 × RMSEz for non-vegetated, per ASPRS ed. 2 — verify), max |residual|, and a residual table. Flag the run if n < 20 (ASPRS guidance on minimum checkpoints — verify the number for the edition).
+Check points CSV (id, x, y, z, optional description) in a stated CRS, transformed to the job CRS (recorded). Sample DTM with `gdal raster pixel-info -r bilinear` (recorded). Report n, n outside coverage / in voids (excluded and listed), mean error, std, RMSEz, NVA at 95% (1.96 × RMSEz for non-vegetated, per ASPRS ed. 2 — verify), max |residual|, and a residual table. Flag the run if n < 20 (ASPRS guidance on minimum checkpoints — verify the number for the edition).
 
 ### 6.8 Report
 Single self-contained `report.html`: job summary, CRS record (with a red banner when vertical was assumed), QA tables, product list with SHA256, volume/accuracy results, thumbnails (hillshade, density) as embedded PNGs from `gdal_translate`, and the full command log. Must be readable printed to PDF.

@@ -25,6 +25,8 @@ All notable changes to this project are documented here. The format follows
   redirects to `/docs`; the map-view routes (`/jobs/{id}/web/{kind}`) stay, as sightline uses them. The viewer's
   INVARIANTS rows (CDN integrity, module pins, HTML sinks) are replaced by one: the service serves no HTML page
   (`test_rules::test_the_service_serves_no_pages`). The README screenshot of the viewer is removed.
+  The viewer entries under Security and Fixed below (hash-pinned modules, no `innerHTML`, `?api=`, point-cloud
+  loading) are the record of work done on it before it was removed: none of that code, nor its checks, is in 0.4.0.
 
 ### Changed
 - **argus-cortex 0.19 → 0.22**, pinned (`>=0.22.0,<0.23`; base dependency and the `server` extra).
