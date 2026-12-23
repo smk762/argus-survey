@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Release:** `release.yml` refuses a `v*` tag whose commit is on neither `dev` nor `main` before it builds or
+  publishes anything, and its `/health` check removes its container however it ends.
+- **CI:** `branch-rules.yml` runs argus-ci's shared branch rules (a PR into `main` only from this repo's `dev`, `main`
+  never ahead of `dev`, no `main`-only commit on a branch), and runs them again when a PR is retargeted.
+
 ### Changed
 
 - **Settings are declared and named `ARGUS_SURVEY_*`** ([argus-cortex#409](https://github.com/smk762/argus-cortex/issues/409)).

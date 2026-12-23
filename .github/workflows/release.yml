@@ -19,6 +19,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: The tagged commit is on dev or main
+        # Every job needs this one, so a tag on an unmerged branch builds and publishes nothing. It stops a mistaken
+        # tag; a branch can edit this file, so who may push a `v*` tag stays with the tag ruleset and environments.
+        run: |
+          git fetch -q origin +refs/heads/dev:refs/remotes/origin/dev +refs/heads/main:refs/remotes/origin/main
+          for branch in origin/main origin/dev; do
+            if git merge-base --is-ancestor HEAD "$branch"; then
+              echo "$GITHUB_REF_NAME is on $branch"
+              exit 0
+            fi
+          done
+          echo "::error::$GITHUB_REF_NAME is on neither dev nor main: tag a reviewed commit"
+          exit 1
       - name: Extract release notes from CHANGELOG.md
         # Here, before anything publishes: a tag without its section fails now, not after PyPI has the version.
         run: |
@@ -155,6 +168,7 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository_owner }}/argus-survey:${{ steps.meta.outputs.version }}
           WANT: ${{ steps.meta.outputs.version }}
         run: |
+          trap 'docker rm -f survey >/dev/null 2>&1 || true' EXIT  # whatever the outcome: a retry needs the name
           docker run -d --name survey -p 127.0.0.1:8107:8107 "$IMAGE"
           health=""
           for _ in $(seq 30); do
