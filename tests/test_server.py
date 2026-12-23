@@ -214,6 +214,38 @@ def test_the_api_names_files_under_the_roots_not_the_hosts_layout(roots, monkeyp
     assert str(data) not in json.dumps(error[1]) and str(jobs) not in json.dumps(error[1])
 
 
+def test_a_root_is_rewritten_only_where_it_is_the_whole_path(roots) -> None:  # type: ignore[no-untyped-def]
+    """`/data/in` inside `/mnt/data/in/…` or `/data/in+old/…` is another directory: rewriting it corrupts the record."""
+    from datetime import UTC, datetime
+
+    from argus_survey.jobs import JobStore
+    from argus_survey.models import CommandRecord
+
+    data, jobs = roots
+    others = [f"/mnt{data}/x.laz", f"/backup{jobs}/j1/x.laz", f"/mnt/v1.2{data}/x.laz"]
+    others += [f"{data}{c}old/x.laz" for c in "+@~%-."]
+    under = {
+        str(data): "$SURVEY_DATA_DIR",
+        f"U={data}/a.tif": "U=$SURVEY_DATA_DIR/a.tif",
+        f"/vsizip/{data}/a.zip": "/vsizip/$SURVEY_DATA_DIR/a.zip",  # GDAL: the absolute path starts at the second /
+        f"@{data}/args.txt": "@$SURVEY_DATA_DIR/args.txt",
+        f"cannot open '{data}/a.laz': no": "cannot open '$SURVEY_DATA_DIR/a.laz': no",
+        f"({data}) and {jobs}, not under {data}.": "($SURVEY_DATA_DIR) and $SURVEY_JOBS_DIR, not under $SURVEY_DATA_DIR.",
+    }
+    job = JobStore(jobs).open("j1", create=True)
+    job.sink(
+        CommandRecord(
+            step="ingest",
+            tool="pdal",
+            argv=[*others, *under],
+            started_at=datetime.now(UTC),
+            seconds=0,
+            returncode=0,
+        )
+    )
+    assert client(roots, False).get("/jobs/j1").json()["commands"][0]["argv"] == [*others, *under.values()]
+
+
 def test_reads_never_change_the_sidecar(roots) -> None:  # type: ignore[no-untyped-def]
     """A GET serves or caches (map views go to .web/), but job.json is a record: reading it must not rewrite it."""
     from argus_survey.jobs import JobStore

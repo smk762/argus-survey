@@ -15,7 +15,14 @@ All notable changes to this project are documented here. The format follows
   **The old names still work** and log a deprecation once; compose falls back to them on the host too. Compose's
   own `SURVEY_IN_HOST`, `SURVEY_JOBS_HOST`, `SURVEY_BIND`, `SURVEY_PORT`, `SURVEY_IMAGE` and `SURVEY_VERSION` keep
   their names, and so do the `$SURVEY_DATA_DIR` / `$SURVEY_JOBS_DIR` placeholders the API writes into paths
-  (clients read them).- **argus-cortex 0.22 → 0.23** (`>=0.23.0,<0.24`; base dependency and the `server` extra) and **argus-ci v1.3.0 → v1.4.0**. argus-cortex 0.23 needs Python 3.12, so **`requires-python` is now `>=3.12`** (3.11 dropped from CI and the classifiers). `tools.sha256_file` is replaced by `argus_cortex.hashing.sha256_file` (same digest and errors). The new suite-rules hits are baselined.
+  (clients read them).
+- **Wire:** `ZoneVolume`'s areas and above/below volumes (`area_m2`, `above_m3`, `below_m3`, `area_above_m2`,
+  `area_below_m2` and their `ground_*` counterparts) carry `minimum: 0`, as its description already said; the net
+  volumes stay signed. `schema/survey-wire.schema.json` is regenerated. No value `job.json` records changes.
+- **API paths:** a root is rewritten to `$SURVEY_DATA_DIR` / `$SURVEY_JOBS_DIR` only where it is the whole path. With
+  a data root of `/data`, `/mnt/data/x.laz` came back as `/mnt$SURVEY_DATA_DIR/x.laz`, and `/data+old/x.laz` as if it
+  were under the root. A root that ends a sentence in a message (`… under /data.`) is now rewritten too.
+- **argus-cortex 0.22 → 0.23** (`>=0.23.0,<0.24`; base dependency and the `server` extra) and **argus-ci v1.3.0 → v1.4.0**. argus-cortex 0.23 needs Python 3.12, so **`requires-python` is now `>=3.12`** (3.11 dropped from CI and the classifiers). `tools.sha256_file` is replaced by `argus_cortex.hashing.sha256_file` (same digest and errors). The new suite-rules hits are baselined.
 
 ## [0.4.0] - 2026-12-18
 
