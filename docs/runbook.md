@@ -30,7 +30,7 @@ log; `ingest --force` starts a job over.
 |---|---|---|
 | `ARGUS_SURVEY_DATA_DIR` | `/data/in` in the image | the only root the API resolves input names under |
 | `ARGUS_SURVEY_JOBS_DIR` | `/data/jobs` in the image | job directories |
-| `ARGUS_SURVEY_ALLOW_PROCESS` | off | `1/true/yes/on` enables `POST /jobs/{id}/{step}`; `/health.read_only` reports it |
+| `ARGUS_SURVEY_ALLOW_PROCESS` | off | `1/true/yes/on` enables `POST /jobs/{id}/{step}`; `/health.read_only` reports it. The API has no authentication, so only on a loopback or trusted listener ([HTTP API](api.md#read-only-by-default)) |
 | `ARGUS_SURVEY_CORS_ORIGINS` | `http://localhost:3000` | origins for `serve --cors` |
 | `ARGUS_SURVEY_WORKERS` | min(4, CPUs, (RAM − 2 GiB) / 4 GiB) | parallel tiles for outlier/ground/height-above-ground; RAM is the container's cgroup limit when set |
 | `PROJ_NETWORK` | `OFF` | forced off for every tool call: no grid is ever fetched mid-job |

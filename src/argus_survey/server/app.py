@@ -107,8 +107,15 @@ class PathRedactor:
 
     ``job.json`` on disk keeps every path exact (it is the provenance record: inputs, argv, PDAL pipelines). Over the
     API the same record names them under the two roots instead, so a client learns names, not the host's layout. A
-    root matches only as a whole path component (``/data/in`` is not the start of ``/data/inputs``).
+    root matches only as a whole path: not the start of a longer name (``/data/in`` in ``/data/inputs`` or
+    ``/data/in+old``), nor the tail of another path (``/mnt/data/in``). What isn't part of a name ends one (a quote,
+    ``=``, ``:``, a space, a full stop that ends a sentence), and ``//`` starts one (``/vsizip//data/in/a.zip``):
+    where a string can be read both ways it is rewritten, since a root left in is the host's layout sent out.
     """
+
+    # What may not touch a root: characters that make it part of a longer name, before it and after it.
+    _BEFORE = r"(?<![\w.~+-])"
+    _AFTER = r"(?!\.*[\w~+@%-])"
 
     def __init__(self, roots: dict[str, Path]) -> None:
         forms: dict[str, str] = {}
@@ -118,7 +125,8 @@ class PathRedactor:
                     forms.setdefault(form.rstrip("/"), name)
         self._names = forms
         longest_first = sorted(forms, key=len, reverse=True)
-        self._pattern = re.compile("|".join(re.escape(f) + r"(?![\w.-])" for f in longest_first)) if forms else None
+        roots_re = "|".join(re.escape(f) + self._AFTER for f in longest_first)
+        self._pattern = re.compile(f"{self._BEFORE}(?:{roots_re})") if forms else None
 
     def text(self, s: str) -> str:
         return self._pattern.sub(lambda m: self._names[m.group(0)], s) if self._pattern else s
@@ -284,7 +292,10 @@ def create_app(
         p = j.sidecar.products.get(kind)
         if p is None:
             raise HTTPException(404, f"job {job_id!r} has no {kind!r} (has: {', '.join(sorted(j.sidecar.products))})")
-        path = j.path(p.path)
+        try:
+            path = j.path(p.path)
+        except SurveyError as exc:  # job.json names a file outside the job dir
+            raise HTTPException(404, str(exc)) from exc
         if not path.is_file():
             raise HTTPException(410, f"{p.path} is recorded but missing on disk")
         media = MEDIA.get(path.suffix.lower(), "application/octet-stream")
@@ -502,14 +513,20 @@ def create_app(
             raise HTTPException(422, str(exc)) from exc
         if not is_safe_id(job_id):
             raise HTTPException(400, f"invalid job id {job_id!r}")
-        try:
-            j = store.open(job_id, create=creates)
-        except SurveyError as exc:
-            raise HTTPException(404, str(exc)) from exc
+        # Take the job before reading it: a sidecar read while another step runs is stale once that step ends,
+        # and the first save() from it would drop that step's products, steps and commands.
         with busy_lock:
             if job_id in busy:
                 raise HTTPException(409, f"job {job_id!r} is already processing")
             busy.add(job_id)
+        try:
+            j = store.open(job_id, create=creates)
+        except BaseException as exc:  # nothing runs, so nothing else would free the job
+            with busy_lock:
+                busy.discard(job_id)
+            if isinstance(exc, SurveyError):
+                raise HTTPException(404, str(exc)) from exc
+            raise
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()

@@ -67,6 +67,31 @@ def test_product_hashing_and_missing(tmp_path: Path) -> None:
         job.add_product("x", "missing.tif", step="t")
 
 
+@pytest.mark.parametrize("name", ["../secret.txt", "a/../../secret.txt", "/etc/hostname", "link/secret.txt", ""])
+def test_a_job_names_only_files_under_its_own_dir(tmp_path: Path, name: str) -> None:
+    (tmp_path / "secret.txt").write_text("not a product")
+    job = JobStore(tmp_path / "jobs").open("x", create=True)
+    (job.dir / "link").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(SurveyError, match="not a file of this job"):
+        job.path(name)
+    assert job.path("tiles/a.tif") == job.dir / "tiles" / "a.tif"  # as written: not resolved, need not exist
+
+
+def test_a_product_path_from_the_sidecar_cannot_leave_the_job(tmp_path: Path) -> None:
+    """`job.json` names each product's file; an edited one must not get another file hashed, served or unlinked."""
+    (tmp_path / "secret.txt").write_text("not a product")
+    store = JobStore(tmp_path / "jobs")
+    job = store.open("x", create=True)
+    (job.dir / "a.txt").write_text("hello")
+    job.add_product("thing", "a.txt", step="t")
+    sidecar = job.dir / "job.json"
+    sidecar.write_text(sidecar.read_text().replace('"a.txt"', '"../../secret.txt"'))
+    with pytest.raises(SurveyError, match="not a file of this job"):
+        store.open("x").product_path("thing")
+    with pytest.raises(SurveyError, match="not a file of this job"):
+        job.add_product("other", "../../secret.txt", step="t")
+
+
 def test_height_steps_refuse_without_vertical(tmp_path: Path) -> None:
     job = JobStore(tmp_path).open("x", create=True)
     with pytest.raises(SurveyError, match="ingest"):

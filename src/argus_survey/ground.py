@@ -135,7 +135,9 @@ def ground(
             if n_ground == 0:
                 raise SurveyError(f"{method} found no ground points — check the parameters (and the data's units)")
             area = job.sidecar.qa.coverage_area_m2 if job.sidecar.qa else bounds.area
-            g_density = n_ground / area if area > 0 else math.nan
+            if not area > 0:
+                raise SurveyError(f"{STEP}: the points cover no area, so they have no ground density or spacing")
+            g_density = n_ground / area
             report = GroundReport(
                 method=method,
                 preset=preset,
@@ -146,7 +148,7 @@ def ground(
                 ground_percent=round(100.0 * n_ground / total, 3),
                 noise_points=n_noise,
                 ground_density=round(g_density, 3),
-                ground_spacing=round(1.0 / math.sqrt(g_density), 3) if g_density > 0 else math.inf,
+                ground_spacing=round(1.0 / math.sqrt(g_density), 3),
                 reset_classes=not keep_classes,
                 normalised_returns=normalise,
                 tiles=len(plan.tiles),

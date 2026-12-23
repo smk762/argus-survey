@@ -282,8 +282,8 @@ def select_operation(
 # ── CRS records ───────────────────────────────────────────────────────────────
 
 
-def _unit(axis: dict[str, Any]) -> tuple[str, float]:
-    """(name, metres per unit). Only a length has a factor in metres: an angle or scale unit gets NaN.
+def _unit(axis: dict[str, Any]) -> tuple[str, float | None]:
+    """(name, metres per unit). Only a length has a factor in metres: an angle or scale unit gets ``None``.
 
     PROJJSON's ``conversion_factor`` is to the unit's SI base, radians for an angle, so taking it as is
     would make a radian or "unity" axis (factor 1) pass :func:`require_metric` as metres. The bare-string
@@ -291,11 +291,12 @@ def _unit(axis: dict[str, Any]) -> tuple[str, float]:
     """
     unit = axis.get("unit", "metre")
     if isinstance(unit, str):
-        return unit, 1.0 if unit == "metre" else math.nan
+        return unit, 1.0 if unit == "metre" else None
     name = str(unit.get("name", "unknown"))
-    if unit.get("type") != "LinearUnit":
-        return name, math.nan
-    return name, float(unit.get("conversion_factor", math.nan))
+    factor = unit.get("conversion_factor")
+    if unit.get("type") != "LinearUnit" or factor is None:
+        return name, None
+    return name, float(factor)
 
 
 def _epsg(obj: dict[str, Any]) -> int | None:
@@ -311,9 +312,9 @@ def _epsg(obj: dict[str, Any]) -> int | None:
 def _ref(obj: dict[str, Any]) -> CrsRef:
     axes = obj.get("coordinate_system", {}).get("axis", [])
     # Horizontal unit from the first axis; for a vertical CRS that is its only axis.
-    name, factor = _unit(axes[0]) if axes else ("unknown", math.nan)
+    name, factor = _unit(axes[0]) if axes else ("unknown", None)
     if obj.get("type") == "GeographicCRS":
-        name, factor = "degree", math.nan
+        name, factor = "degree", None
     return CrsRef(
         name=str(obj.get("name", "unnamed")),
         epsg=_epsg(obj),
@@ -324,7 +325,7 @@ def _ref(obj: dict[str, Any]) -> CrsRef:
     )
 
 
-def _ellipsoidal_axis(obj: dict[str, Any]) -> tuple[str, float] | None:
+def _ellipsoidal_axis(obj: dict[str, Any]) -> tuple[str, float | None] | None:
     for axis in obj.get("coordinate_system", {}).get("axis", []):
         if axis.get("direction") == "up":
             return _unit(axis)
@@ -422,9 +423,11 @@ def require_metric(record: CrsRecord, what: str) -> None:
     for ref, label in ((record.horizontal, "horizontal"), (record.vertical, "vertical")):
         if ref is None or ref.kind == "GeographicCRS":
             continue
-        if not (ref.units == "metre" or abs(ref.unit_factor - 1.0) < METRE_TOLERANCE):
+        factor = ref.unit_factor
+        if not (ref.units == "metre" or (factor is not None and abs(factor - 1.0) < METRE_TOLERANCE)):
+            size = "not a length" if factor is None else f"{factor} m"
             raise SurveyError(
-                f"{what} has {label} units of {ref.units!r} ({ref.unit_factor} m); argus-survey works in metres. "
+                f"{what} has {label} units of {ref.units!r} ({size}); argus-survey works in metres. "
                 "Pass --t-srs with a metric CRS (e.g. EPSG:7850+5711) and the conversion is applied and recorded"
             )
 
@@ -465,6 +468,8 @@ def same_crs(a: CrsRecord, b: CrsRecord) -> bool:
         and a.horizontal.epsg == b.horizontal.epsg
         and a.height_reference == b.height_reference
         and va == vb
+        # no factor (degrees): not known to be the same, so the transformation is run and recorded
+        and a.horizontal.unit_factor is not None
         and a.horizontal.unit_factor == b.horizontal.unit_factor
     )
 
