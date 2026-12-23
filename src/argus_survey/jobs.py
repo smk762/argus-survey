@@ -62,10 +62,22 @@ def require_safe_id(value: str, label: str = "job id") -> str:
 
 
 def save_sidecar(job_dir: Path, sidecar: JobSidecar) -> Path:
-    """Write ``job.json`` atomically: a temp file unique to this call, then ``os.replace``."""
-    job_dir.mkdir(parents=True, exist_ok=True)
+    """Write ``job.json`` atomically: a temp file unique to this call, then ``os.replace``.
+
+    Raises :class:`SurveyError`, leaving the file as it was, when the record would not load again. JSON has no
+    NaN or infinity (both are written as ``null``) and no undecodable file names, and a job whose ``job.json``
+    can't be read is lost to every later step.
+    """
     path = job_dir / SIDECAR_NAME
-    text = sidecar.model_dump_json(indent=2)
+    try:
+        text = sidecar.model_dump_json(indent=2)
+        JobSidecar.model_validate_json(text)
+    except ValidationError as exc:
+        fields = ", ".join(".".join(str(p) for p in e["loc"]) for e in exc.errors())
+        raise SurveyError(f"{path} not written: it could not be read back (no valid value for {fields})") from exc
+    except ValueError as exc:  # pydantic's serialization error: text that is not Unicode
+        raise SurveyError(f"{path} not written: {exc}") from exc
+    job_dir.mkdir(parents=True, exist_ok=True)
     # unique per call (two threads of one process must never share it); mkstemp would make it 0600
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:

@@ -130,7 +130,7 @@ class CrsRef(_Model):
     epsg: int | None = None
     kind: str  # PROJJSON type: ProjectedCRS, GeographicCRS, VerticalCRS, …
     units: str = "metre"
-    unit_factor: float = 1.0  # metres per unit
+    unit_factor: float | None = 1.0  # metres per unit; null when the unit is not a length (degrees, unity)
     north_first: bool = False  # authority axis order is (north, east) / (lat, lon)
 
 
