@@ -369,6 +369,86 @@ def test_one_step_per_job_at_a_time(roots, monkeypatch: pytest.MonkeyPatch) -> N
     assert c.post("/jobs/j1/qa", json={}).status_code == 200  # free again once the step ends
 
 
+def test_a_request_takes_the_job_before_it_reads_the_sidecar(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """A request that read job.json before it held the job would run on a copy another step has since replaced,
+    and its first save would drop that step's results."""
+    import threading
+
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import Job, JobStore
+
+    JobStore(roots[1]).open("j1", create=True)
+    real_open = JobStore.open
+    opened, release = threading.Event(), threading.Event()
+
+    def open_and_wait(self: JobStore, job_id: str, *, create: bool = False) -> Job:
+        job = real_open(self, job_id, create=create)
+        if not opened.is_set():  # only the first request waits, holding the sidecar it has just read
+            opened.set()
+            assert release.wait(10)
+        return job
+
+    def fake_qa(job: Job, **_kw):  # type: ignore[no-untyped-def]
+        job.warn(f"qa ran for {threading.current_thread().name}")
+        return {"ok": True}
+
+    monkeypatch.setattr(JobStore, "open", open_and_wait)
+    monkeypatch.setattr(qa_mod, "qa", fake_qa)
+    c = client(roots, True)
+    first: list[int] = []
+
+    t = threading.Thread(target=lambda: first.append(c.post("/jobs/j1/qa", json={}).status_code))
+    t.start()
+    try:
+        assert opened.wait(10)
+        second = c.post("/jobs/j1/qa", json={})  # arrives while the first has read the sidecar but not yet run
+    finally:
+        release.set()
+        t.join(10)
+    assert first == [200]
+    assert second.status_code == 409 and "already processing" in second.json()["detail"]
+    monkeypatch.setattr(JobStore, "open", real_open)
+    assert len(JobStore(roots[1]).open("j1").sidecar.warnings) == 1  # the one step that ran, nothing overwritten
+
+
+def test_a_job_is_freed_when_it_cannot_be_opened(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """The job is taken before it is read, so a failed read has to give it back."""
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+
+    monkeypatch.setattr(qa_mod, "qa", lambda job, **_kw: {"ok": True})
+    c = client(roots, True)
+    assert c.post("/jobs/j1/qa", json={}).status_code == 404  # no such job yet
+    JobStore(roots[1]).open("j1", create=True)
+    assert c.post("/jobs/j1/qa", json={}).status_code == 200
+
+
+@pytest.mark.parametrize("step", ["ground", "run"])
+def test_an_unknown_ground_method_is_refused_as_a_request(roots, step: str) -> None:  # type: ignore[no-untyped-def]
+    """`GroundReport.method` is smrf|csf, so a request may not ask for anything a job.json could not record."""
+    from argus_survey.jobs import JobStore
+
+    JobStore(roots[1]).open("j1", create=True)
+    body = {"method": "pmf", "inputs": ["site/a.laz"]} if step == "run" else {"method": "pmf"}
+    r = client(roots, True).post(f"/jobs/j1/{step}", json=body)
+    assert r.status_code == 422 and "smrf" in r.json()["detail"]
+
+
+def test_a_product_named_outside_the_job_is_not_served(roots) -> None:  # type: ignore[no-untyped-def]
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(roots[1]).open("j1", create=True)
+    (job.dir / "a.txt").write_text("a product")
+    job.add_product("thing", "a.txt", step="t")
+    (roots[1].parent / "secret.txt").write_text("not a product")
+    c = client(roots, False)
+    assert c.get("/jobs/j1/thing").text == "a product"
+    sidecar = job.dir / "job.json"
+    sidecar.write_text(sidecar.read_text().replace('"a.txt"', '"../../secret.txt"'))
+    r = c.get("/jobs/j1/thing")
+    assert r.status_code == 404 and "not a product" not in r.text
+
+
 @pytest.mark.tools
 def test_run_over_sse_then_read_products(tmp_path: Path) -> None:
     data, jobs = tmp_path / "in", tmp_path / "jobs"

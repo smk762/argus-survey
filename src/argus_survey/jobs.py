@@ -24,7 +24,7 @@ from typing import Any
 
 import structlog
 from argus_cortex import utc_now
-from argus_cortex.fs import PathRefused, safe_name
+from argus_cortex.fs import PathRefused, safe_join, safe_name
 from argus_cortex.hashing import sha256_file
 from pydantic import ValidationError
 
@@ -179,7 +179,14 @@ class Job:
             self.emit("command", event.model_dump())
 
     def path(self, name: str) -> Path:
-        return self.dir / name
+        """*name* in the job dir. Refuses one that leaves it (``..``, absolute, a symlink out): product paths come
+        from ``job.json``, and a served, hashed or unlinked file must be one of the job's own."""
+        try:
+            safe_join(self.dir, name, label="job file")
+        except PathRefused as exc:
+            raise SurveyError(f"job {self.id!r}: {name!r} is not a file of this job ({exc})") from exc
+        # The path as written, not safe_join's resolved one: recorded argv keep the jobs root as it was given.
+        return self.dir / name  # nosemgrep: inter-path-join checked by safe_join just above
 
     # ── products ──
     def add_product(self, kind: str, name: str, *, step: str, description: str = "", **meta: Any) -> Product:
