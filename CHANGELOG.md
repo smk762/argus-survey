@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Settings are declared and named `ARGUS_SURVEY_*`** ([argus-cortex#409](https://github.com/smk762/argus-cortex/issues/409)).
+  Every survey variable is declared in `argus_survey.declared` and read through `Setting.get()`, so the suite file
+  works for all of them, and `.env.example` is generated from the declarations (CI checks it). `SURVEY_DATA_DIR`,
+  `SURVEY_JOBS_DIR`, `SURVEY_ALLOW_PROCESS`, `SURVEY_CORS_ORIGINS` and `SURVEY_WORKERS` are now `ARGUS_SURVEY_*`.
+  **The old names still work** and log a deprecation once; compose falls back to them on the host too. Compose's
+  own `SURVEY_IN_HOST`, `SURVEY_JOBS_HOST`, `SURVEY_BIND`, `SURVEY_PORT`, `SURVEY_IMAGE` and `SURVEY_VERSION` keep
+  their names, and so do the `$SURVEY_DATA_DIR` / `$SURVEY_JOBS_DIR` placeholders the API writes into paths
+  (clients read them).- **argus-cortex 0.22 → 0.23** (`>=0.23.0,<0.24`; base dependency and the `server` extra) and **argus-ci v1.3.0 → v1.4.0**. argus-cortex 0.23 needs Python 3.12, so **`requires-python` is now `>=3.12`** (3.11 dropped from CI and the classifiers). `tools.sha256_file` is replaced by `argus_cortex.hashing.sha256_file` (same digest and errors). The new suite-rules hits are baselined.
+
+## [0.4.0] - 2026-12-18
+
 ### Removed
 - **The built-in viewer** (`/viewer`, `server/static/viewer.html`). argus-sightline is survey's UI: it has the map
   views, the COPC point view and the steps (ADR-0001, `docs/adr/0001-retire-the-built-in-viewer.md`). `/` now
@@ -14,6 +27,7 @@ All notable changes to this project are documented here. The format follows
   (`test_rules::test_the_service_serves_no_pages`). The README screenshot of the viewer is removed.
 
 ### Changed
+- **argus-cortex 0.19 → 0.22**, pinned (`>=0.22.0,<0.23`; base dependency and the `server` extra).
 - **compose no longer mounts the suite settings file.** `survey` and `serve` drop the `/etc/argus` mount and `group_add: ["8120"]` added in 0.3.0. Survey reads its settings from its own environment only (no peer URL, GPU broker or store), and `suite.env` holds other services' credentials, which a container that runs steps without authentication shouldn't be able to read. Nothing changes for a host that sets survey's variables in `.env`. A host that put `SURVEY_*` values only in `suite.env` was never read, since survey doesn't call `settings.apply()`.
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 - **argus-cortex 0.18 → 0.19**, pinned `>=0.19,<0.20` (base dependency and the `server` extra). The local

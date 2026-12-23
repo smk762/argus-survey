@@ -41,6 +41,8 @@ import math
 import statistics
 from pathlib import Path
 
+from argus_cortex.hashing import sha256_file
+
 from argus_survey import crs as crs_mod
 from argus_survey import rasters
 from argus_survey.jobs import Job
@@ -54,7 +56,7 @@ from argus_survey.models import (
     TransformOp,
 )
 from argus_survey.qa import horizontal_srs
-from argus_survey.tools import run, sha256_file
+from argus_survey.tools import run
 
 STEP = "accuracy"
 STANDARD = "ASPRS Positional Accuracy Standards for Digital Geospatial Data, Edition 2, Version 2 (2024)"

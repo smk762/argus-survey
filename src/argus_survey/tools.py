@@ -15,7 +15,6 @@ so PROJ can never fetch a grid mid-job; grids are provisioned up front and
 from __future__ import annotations
 
 import functools
-import hashlib
 import json
 import os
 import re
@@ -307,14 +306,6 @@ def find_grid(name: str) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
-
-
-def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        while block := fh.read(chunk):
-            h.update(block)
-    return h.hexdigest()
 
 
 # `<hash>  <name>` (text mode) or `<hash> *<name>` (binary); a leading `\\` marks an escaped name (GNU coreutils).

@@ -4,7 +4,7 @@ What each step does, the parameters that matter, what it writes and when it refu
 command is in the [CLI reference](cli.md), generated from the CLI itself. Over HTTP, each step is
 `POST /jobs/{id}/{step}` with a body whose fields mirror these options ([HTTP API](api.md#request-bodies)).
 
-All job steps take `--job ID` (a directory under `SURVEY_JOBS_DIR`) or `--out DIR`, write their products into
+All job steps take `--job ID` (a directory under `ARGUS_SURVEY_JOBS_DIR`) or `--out DIR`, write their products into
 the job directory, and append every command they run to `job.json` ([Provenance](provenance.md)). The usual
 order is ingest → qa → ground → surfaces → contours, then any of volume, cutfill, change, accuracy and
 profile, then report. `run` does the first five plus the report.

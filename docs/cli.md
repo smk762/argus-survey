@@ -87,7 +87,7 @@ $ argus-survey ingest [OPTIONS] {inputs}...
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--t-srs <str>`: Target CRS, e.g. EPSG:7850+5711 (MGA2020 z50 + AHD)
 * `--s-srs <str>`: Source CRS when the files have none (or a wrong one)
@@ -133,11 +133,11 @@ $ argus-survey qa [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--density-res <float range>`: Density grid cell size (m)  [default: 1.0; x&gt;=0.01]
 * `--min-density <float>`: Gap threshold in pts/m² (default: 25% of the median)
-* `--workers <int range>`: Parallel tiles (default: SURVEY_WORKERS, else ≤4 as CPUs and ~4 GiB each allow)  [x&gt;=1]
+* `--workers <int range>`: Parallel tiles (default: ARGUS_SURVEY_WORKERS, else ≤4 as CPUs and ~4 GiB each allow)  [x&gt;=1]
 * `--help`: Show this message and exit.
 
 ## `argus-survey ground`
@@ -152,7 +152,7 @@ $ argus-survey ground [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--method <str>`: smrf (default) or csf  [default: smrf]
 * `--preset <str>`: stockpile: SMRF slope 1.0 so steep piles stay ground
@@ -164,7 +164,7 @@ $ argus-survey ground [OPTIONS]
 * `--resolution <float>`: CSF cloth resolution (m)
 * `--rigidness <int>`: CSF rigidness (1-3)
 * `--keep-classes`: Don&#x27;t reset existing classes first
-* `--workers <int range>`: Parallel tiles (default: SURVEY_WORKERS, else ≤4 as CPUs and ~4 GiB each allow)  [x&gt;=1]
+* `--workers <int range>`: Parallel tiles (default: ARGUS_SURVEY_WORKERS, else ≤4 as CPUs and ~4 GiB each allow)  [x&gt;=1]
 * `--help`: Show this message and exit.
 
 ## `argus-survey surfaces`
@@ -179,7 +179,7 @@ $ argus-survey surfaces [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--res <float range>`: Cell size (m)  [default: 0.5; x&gt;=0.01]
 * `--dtm / --no-dtm`: [default: dtm]
@@ -188,7 +188,7 @@ $ argus-survey surfaces [OPTIONS]
 * `--fill-voids <int range>`: Fill DTM voids up to N cells across (recorded)  [x&gt;=1]
 * `--dsm-method <str>`: idw (unbiased, for volumes) or max (roof edges/canopy)  [default: idw]
 * `--chm-method <str>`: max (binned) or radius (fewer voids at fine --res, wider crowns)  [default: max]
-* `--workers <int range>`: Parallel tiles (default: SURVEY_WORKERS, else ≤4 as CPUs and ~4 GiB each allow)  [x&gt;=1]
+* `--workers <int range>`: Parallel tiles (default: ARGUS_SURVEY_WORKERS, else ≤4 as CPUs and ~4 GiB each allow)  [x&gt;=1]
 * `--help`: Show this message and exit.
 
 ## `argus-survey contours`
@@ -203,7 +203,7 @@ $ argus-survey contours [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--interval <float range>`: Contour interval (m)  [default: 0.5; x&gt;=0.01]
 * `--index <int>`: Every N-th contour is an index contour (0: none)  [default: 5]
@@ -225,7 +225,7 @@ $ argus-survey run [OPTIONS] {inputs}...
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--res <float range>`: Surface cell size (m)  [default: 0.5; x&gt;=0.01]
 * `--interval <float range>`: Contour interval (m)  [default: 0.5; x&gt;=0.01]
@@ -238,7 +238,7 @@ $ argus-survey run [OPTIONS] {inputs}...
 * `--method <str>`: Ground filter: smrf or csf  [default: smrf]
 * `--preset <str>`: Ground preset: stockpile
 * `--fill-voids <int range>`: Fill DTM voids up to N cells  [x&gt;=1]
-* `--workers <int range>`: Parallel tiles (default: SURVEY_WORKERS, else ≤4 as CPUs and ~4 GiB each allow)  [x&gt;=1]
+* `--workers <int range>`: Parallel tiles (default: ARGUS_SURVEY_WORKERS, else ≤4 as CPUs and ~4 GiB each allow)  [x&gt;=1]
 * `--force`: Redo an ingested job (deletes its products)
 * `--help`: Show this message and exit.
 
@@ -254,7 +254,7 @@ $ argus-survey volume [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--polygon <path>`: Stockpile polygon(s) (GeoJSON/GPKG/SHP)  [required]
 * `--base <str>`: plane | lowest-perimeter | surface:&lt;raster on the job grid&gt;  [default: plane]
@@ -277,7 +277,7 @@ $ argus-survey cutfill [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--design <path>`: Design surface GeoTIFF in the job CRS  [required]
 * `--polygon <path>`: Limit to polygon(s); default the design extent
@@ -300,7 +300,7 @@ $ argus-survey change [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--against <str>`: Earlier epoch&#x27;s job id (same jobs dir)  [required]
 * `--lod <float>`: Level of detection (m); default 0.10
@@ -322,7 +322,7 @@ $ argus-survey accuracy [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--checks <path>`: Check points CSV: id,x,y,z[,description]  [required]
 * `--cols <str>`: Column names for id,x,y,z  [default: id,x,y,z]
@@ -344,7 +344,7 @@ $ argus-survey profile [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--line <path>`: Line file (GeoJSON/GPKG/SHP)  [required]
 * `--step <float>`: Sample spacing along the line (m)  [default: 0.5]
@@ -363,7 +363,7 @@ $ argus-survey export [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--points <str>`: las (LAS 1.4, uncompressed) or e57, for ReCap  [default: las]
 * `--polygon <path>`: Keep only points inside polygon(s)
@@ -383,7 +383,7 @@ $ argus-survey report [OPTIONS]
 
 **Options**:
 
-* `-j, --job <str>`: Job id under SURVEY_JOBS_DIR (created on first use)
+* `-j, --job <str>`: Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)
 * `--out <path>`: Job directory (its name is the job id)
 * `--help`: Show this message and exit.
 
@@ -417,6 +417,6 @@ $ argus-survey serve [OPTIONS]
 
 * `--host <str>`: [default: 127.0.0.1]
 * `-p, --port <int>`: [default: 8107]
-* `--cors`: Enable CORS for $SURVEY_CORS_ORIGINS
-* `--allow-process / --read-only`: Enable POST processing routes (default: $SURVEY_ALLOW_PROCESS)
+* `--cors`: Enable CORS for $ARGUS_SURVEY_CORS_ORIGINS
+* `--allow-process / --read-only`: Enable POST processing routes (default: $ARGUS_SURVEY_ALLOW_PROCESS)
 * `--help`: Show this message and exit.

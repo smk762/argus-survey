@@ -9,6 +9,8 @@ import os
 import shutil
 from collections.abc import Sequence
 
+from argus_cortex.hashing import sha256_file
+
 from argus_survey.crs import select_operation
 from argus_survey.models import DoctorCheck, DoctorReport, SurveyError
 from argus_survey.tools import (
@@ -25,7 +27,6 @@ from argus_survey.tools import (
     pdal_drivers,
     proj_search_paths,
     read_grid_manifest,
-    sha256_file,
     versions,
 )
 

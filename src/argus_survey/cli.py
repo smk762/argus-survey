@@ -104,7 +104,9 @@ def doctor(
 
 
 # ── shared options ──
-JobOpt = Annotated[str | None, typer.Option("--job", "-j", help="Job id under SURVEY_JOBS_DIR (created on first use)")]
+JobOpt = Annotated[
+    str | None, typer.Option("--job", "-j", help="Job id under ARGUS_SURVEY_JOBS_DIR (created on first use)")
+]
 OutOpt = Annotated[Path | None, typer.Option("--out", help="Job directory (its name is the job id)")]
 
 
@@ -279,7 +281,7 @@ def synth(
 WorkersOpt = Annotated[
     int | None,
     typer.Option(
-        "--workers", min=1, help="Parallel tiles (default: SURVEY_WORKERS, else ≤4 as CPUs and ~4 GiB each allow)"
+        "--workers", min=1, help="Parallel tiles (default: ARGUS_SURVEY_WORKERS, else ≤4 as CPUs and ~4 GiB each allow)"
     ),
 ]
 
@@ -781,11 +783,11 @@ def schema(
 def serve(
     host: Annotated[str, typer.Option("--host")] = "127.0.0.1",
     port: Annotated[int, typer.Option("--port", "-p")] = config.DEFAULT_PORT,
-    cors: Annotated[bool, typer.Option("--cors", help="Enable CORS for $SURVEY_CORS_ORIGINS")] = False,
+    cors: Annotated[bool, typer.Option("--cors", help="Enable CORS for $ARGUS_SURVEY_CORS_ORIGINS")] = False,
     allow_process: Annotated[
         bool | None,
         typer.Option(
-            "--allow-process/--read-only", help="Enable POST processing routes (default: $SURVEY_ALLOW_PROCESS)"
+            "--allow-process/--read-only", help="Enable POST processing routes (default: $ARGUS_SURVEY_ALLOW_PROCESS)"
         ),
     ] = None,
 ) -> None:
