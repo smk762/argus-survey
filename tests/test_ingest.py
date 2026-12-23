@@ -53,6 +53,9 @@ def test_ingest_ellipsoidal_to_mga_ahd_matches_original(
     assert rec.transform.grids == ["au_ga_AUSGeoid2020_20180201.tif"]
     assert job.sidecar.crs is not None and job.sidecar.crs.geoid == "au_ga_AUSGeoid2020_20180201.tif"
     assert rec.source_crs.height_reference == "ellipsoidal"
+    # degrees have no factor in metres; the job still opens again for the next step
+    assert rec.source_crs.horizontal.unit_factor is None
+    assert JobStore(jobs_root).open("ell").sidecar == job.sidecar
     out, _ = summarize(job.product_path("copc"))
     orig, _ = summarize(las_mga_ahd)
     for k in ("minx", "miny", "minz", "maxx", "maxy", "maxz"):

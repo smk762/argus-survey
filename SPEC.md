@@ -6,9 +6,17 @@
 >
 > - **§2 Image / CI / raster engine**: the image is `ubuntu:26.04` with PDAL, GDAL and PROJ from a pinned
 >   conda-forge lockfile (`env/geo-linux-64.lock`), not apt packages (neither Ubuntu 24.04 nor 26.04 packages PDAL).
->   `gdal_calc.py` and `gdallocationinfo` are replaced by the unified `gdal raster calc` / `pixel-info` CLI.
+>   `gdal_calc.py` and `gdallocationinfo` are replaced by the unified `gdal raster calc` / `pixel-info` CLI, and §2, §6.5 and §6.7 name the replacements.
 > - **§4 and §6.7 Accuracy**: ASPRS Edition 2 reports RMSE only, with no 95 % figure (that was Edition 1);
 >   at least 30 check points are required (not "flag if n < 20").
+> - **§6.5 Volumes**: `gdalinfo -stats` gives one mean over all valid cells, so it cannot sum positive and negative
+>   cells apart. One `gdal raster calc` writes volume-above, volume-below, area-above, area-below, void and area
+>   bands, and `gdal raster zonal-stats --pixels fractional` sums each over the polygon (exact sums, boundary cells
+>   weighted by the fraction inside); both argv are in `job.json`. §6.5's "(fill / above), (cut / below)" fits a
+>   stockpile only. Each report carries its own `sign_convention`: a stockpile's *above* is surface above base;
+>   cut/fill is design − existing, so **fill** is design above the existing surface (material to bring in) and
+>   **cut** is existing above design (material to remove), with net = fill − cut
+>   (`test_volumes_analytic::test_cutfill_sign_convention`).
 > - **§4 and §7 Viewer**: retired. argus-sightline is survey's UI and the API serves no pages (ADR-0001,
 >   docs/adr/0001-retire-the-built-in-viewer.md). Until then it was served at `/viewer`.
 
@@ -39,7 +47,7 @@ Relationship to the suite: it is a standalone peer. Its rasters are plain GeoTIF
 | Scaffold | `uvx copier copy gh:smk762/argus-pkg-template .` (or `../argus-pkg-template` locally): `has_cli=true`, `has_server=true`, `python_min=3.12`, `ruff_pin=0.15.16` |
 | Licence | MIT; versions from git tags via `hatch-vcs` (`_version.py` generated, never hand-edited) |
 | Point engine | **PDAL CLI** (`pdal pipeline`, `pdal info`) as a subprocess, pipelines as JSON. PDAL is a **system package, never pip** (no `pdal` Python bindings, no `laspy`) |
-| Raster engine | **GDAL CLI** (`gdalinfo -json`, `gdal_calc.py`, `gdal_contour`, `gdaldem`, `gdalwarp`, `gdallocationinfo`) as a subprocess. System package, never pip. **No rasterio** |
+| Raster engine | **GDAL CLI** (`gdalinfo -json`, `gdal raster calc`, `gdal_contour`, `gdaldem`, `gdalwarp`, `gdal raster pixel-info`) as a subprocess. System package, never pip. **No rasterio** |
 | CRS engine | PROJ (`projinfo`, `cs2cs` for checks), via the PDAL/GDAL stack's own PROJ |
 | Python deps | `pydantic>=2.7`, `structlog`; extras `cli` (typer, rich), `server` (fastapi, uvicorn, `argus-cortex[server]`), `dev` (pytest, ruff, httpx). `numpy` only if a step genuinely can't be expressed with the GDAL/PDAL CLIs — say why in a comment |
 | Server | FastAPI on **:8107** (suite ports: lens 8100, curator 8101, quarry 8102, forge 8103, proof 8104, atlas 8105, safelight/darkroom 8106) |
@@ -80,7 +88,7 @@ src/argus_survey/
   volume.py      stockpile (surface vs base plane / base polygon / lowest-perimeter) and cut/fill (surface vs surface).
   profile.py     sample DTM/DSM along a polyline at a spacing → CSV + SVG.
   change.py      DEM of difference between two epochs (same grid enforced), with a level-of-detection threshold.
-  accuracy.py    check points CSV vs DTM → residuals, RMSEz, mean, std, NVA (95%) per ASPRS edition 2 (2023); verify the formulas against the standard text.
+  accuracy.py    check points CSV vs DTM → residuals, RMSEz, mean, std, NVA (95%) per ASPRS edition 2 (2023); verify the formulas against the standard text.   [superseded: Edition 2 has no 95 % figure, see the note at the top]
   report.py      one HTML report per job (stdlib string templating, no JS framework): QA, CRS, products, numbers, commands.
   server/app.py  FastAPI :8107.
   cli.py         Typer: doctor, info, ingest, qa, ground, surfaces, contours, volume, profile, change, accuracy, report, run, serve.
@@ -131,16 +139,27 @@ SMRF default, CSF option; parameters recorded. Ground classification output keep
 `writers.gdal` with explicit `resolution`, `output_type`, `window_size`, `nodata`, and origin snapped to a multiple of the resolution (so two epochs at the same res share a grid). DTM = ground, `idw`; DSM = first returns, `max`; CHM = `filters.hag_nn` then `max`. Fill small voids only if `--fill-voids N` (gdal_fillnodata, max distance N cells); always write a `voids.tif` mask and void % per surface.
 
 ### 6.5 Volumes
-- Computation over a polygon on a raster grid: per-cell `(surface − base) × cell area`, summed separately for positive (fill / above) and negative (cut / below). Implement with `gdal_calc.py` (clip with `gdalwarp -cutline -crop_to_cutline`), sum via `gdalinfo -stats -json` (mean × valid count × cell area) or a documented equivalent. Record void cells inside the polygon; refuse if voids > 5% unless `--allow-voids`.
+- Computation over a polygon on a raster grid: per-cell `(surface − base) × cell area`, summed separately for positive (fill / above) and negative (cut / below). Implement with `gdal raster calc` (clip with `gdalwarp -cutline -crop_to_cutline`), sum via `gdalinfo -stats -json` (mean × valid count × cell area) or a documented equivalent. Record void cells inside the polygon; refuse if voids > 5% unless `--allow-voids`.
 - Bases: `plane` (least-squares plane through the polygon's boundary heights), `lowest-perimeter` (horizontal plane at the minimum boundary height), `surface:<tif>` (another grid, must match the grid exactly — refuse rather than resample silently; offer `--resample` that records it).
 - Output: `volume.json` with cut, fill, net (m³), area (m²), cell size, base description, void %.
+
+> **Superseded** (see the note at the top). The split is not taken from `gdalinfo -stats`: one `gdal raster calc`
+> writes the above and below volumes as separate bands and `gdal raster zonal-stats` sums them. "Fill / above, cut /
+> below" holds for a stockpile over its base; for `cutfill --design` the difference is design − existing, so fill is
+> design above existing and cut is existing above design. Every report states which in `sign_convention`.
+
 - **Test with an analytic shape** (§8): a synthetic cone or box on a plane, known volume, assert within a tolerance that depends on resolution.
 
 ### 6.6 Change
 Same grid required (§6.4 snapping makes this normal). DoD = later − earlier; cells with |Δ| < LoD set to 0 and shown as "no detectable change"; report gain/loss volumes and areas above LoD. Record both jobs' sidecar digests.
 
 ### 6.7 Accuracy
-Check points CSV (id, x, y, z, optional description) in a stated CRS, transformed to the job CRS (recorded). Sample DTM with `gdallocationinfo -valonly` (bilinear if available, else nearest; record which). Report n, n outside coverage / in voids (excluded and listed), mean error, std, RMSEz, NVA at 95% (1.96 × RMSEz for non-vegetated, per ASPRS ed. 2 — verify), max |residual|, and a residual table. Flag the run if n < 20 (ASPRS guidance on minimum checkpoints — verify the number for the edition).
+Check points CSV (id, x, y, z, optional description) in a stated CRS, transformed to the job CRS (recorded). Sample DTM with `gdal raster pixel-info -r bilinear` (recorded). Report n, n outside coverage / in voids (excluded and listed), mean error, std, RMSEz, NVA at 95% (1.96 × RMSEz for non-vegetated, per ASPRS ed. 2 — verify), max |residual|, and a residual table. Flag the run if n < 20 (ASPRS guidance on minimum checkpoints — verify the number for the edition).
+
+> **Superseded** (see the note at the top). The verification this paragraph asks for was done against the Edition 2
+> text: it reports RMSEz (NVA and VVA) and has **no 95 % figure**, so no `1.96 × RMSEz` is computed or shown, and it
+> requires **at least 30** check points, not 20. With fewer, the statement uses the standard's reduced-checkpoint
+> wording (§7.16.1) and names the count.
 
 ### 6.8 Report
 Single self-contained `report.html`: job summary, CRS record (with a red banner when vertical was assumed), QA tables, product list with SHA256, volume/accuracy results, thumbnails (hillshade, density) as embedded PNGs from `gdal_translate`, and the full command log. Must be readable printed to PDF.

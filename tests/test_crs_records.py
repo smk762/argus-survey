@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -274,7 +273,7 @@ def test_a_gridfile_names_only_a_bare_grid() -> None:
 def test_a_unit_that_is_not_a_length_has_no_metre_factor(unit: object) -> None:
     """unit_factor is metres per unit: an angle or scale unit (factor 1 to its own SI base) must not pass as metres."""
     name, factor = crs._unit({"unit": unit})
-    assert math.isnan(factor), name
+    assert factor is None, name
     ref = CrsRef(name="x", kind="ProjectedCRS", units=name, unit_factor=factor)
     with pytest.raises(SurveyError, match="metres"):
         crs.require_metric(CrsRecord(name="x", definition="x", horizontal=ref), "the input CRS")

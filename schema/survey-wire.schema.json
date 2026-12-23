@@ -975,9 +975,16 @@
           "type": "boolean"
         },
         "unit_factor": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": 1.0,
-          "title": "Unit Factor",
-          "type": "number"
+          "title": "Unit Factor"
         },
         "units": {
           "default": "metre",
