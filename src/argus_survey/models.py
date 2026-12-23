@@ -463,18 +463,18 @@ class ZoneVolume(_Model):
     """
 
     name: str
-    area_m2: float  # polygon area as covered by the grid (fractional cells)
-    above_m3: float  # upper above lower: stockpile volume / fill needed / gain
-    below_m3: float  # upper below lower: hollow under base / cut needed / loss
+    area_m2: float = Field(ge=0)  # polygon area as covered by the grid (fractional cells)
+    above_m3: float = Field(ge=0)  # upper above lower: stockpile volume / fill needed / gain
+    below_m3: float = Field(ge=0)  # upper below lower: hollow under base / cut needed / loss
     net_m3: float  # above - below
-    area_above_m2: float
-    area_below_m2: float
+    area_above_m2: float = Field(ge=0)
+    area_below_m2: float = Field(ge=0)
     void_percent: float  # of the polygon's area with no value in either surface
     base: str  # description of the lower surface
     # the same quantities at ground (grid / combined scale factor², see ScaleFactors), when known
-    ground_area_m2: float | None = None
-    ground_above_m3: float | None = None
-    ground_below_m3: float | None = None
+    ground_area_m2: float | None = Field(default=None, ge=0)
+    ground_above_m3: float | None = Field(default=None, ge=0)
+    ground_below_m3: float | None = Field(default=None, ge=0)
     ground_net_m3: float | None = None
     base_fit_rms_m: float | None = None  # plane bases: RMS of boundary heights about the fitted plane
     boundary_samples: int | None = None

@@ -107,8 +107,15 @@ class PathRedactor:
 
     ``job.json`` on disk keeps every path exact (it is the provenance record: inputs, argv, PDAL pipelines). Over the
     API the same record names them under the two roots instead, so a client learns names, not the host's layout. A
-    root matches only as a whole path component (``/data/in`` is not the start of ``/data/inputs``).
+    root matches only as a whole path: not the start of a longer name (``/data/in`` in ``/data/inputs`` or
+    ``/data/in+old``), nor the tail of another path (``/mnt/data/in``). What isn't part of a name ends one (a quote,
+    ``=``, ``:``, a space, a full stop that ends a sentence), and ``//`` starts one (``/vsizip//data/in/a.zip``):
+    where a string can be read both ways it is rewritten, since a root left in is the host's layout sent out.
     """
+
+    # What may not touch a root: characters that make it part of a longer name, before it and after it.
+    _BEFORE = r"(?<![\w.~+-])"
+    _AFTER = r"(?!\.*[\w~+@%-])"
 
     def __init__(self, roots: dict[str, Path]) -> None:
         forms: dict[str, str] = {}
@@ -118,7 +125,8 @@ class PathRedactor:
                     forms.setdefault(form.rstrip("/"), name)
         self._names = forms
         longest_first = sorted(forms, key=len, reverse=True)
-        self._pattern = re.compile("|".join(re.escape(f) + r"(?![\w.-])" for f in longest_first)) if forms else None
+        roots_re = "|".join(re.escape(f) + self._AFTER for f in longest_first)
+        self._pattern = re.compile(f"{self._BEFORE}(?:{roots_re})") if forms else None
 
     def text(self, s: str) -> str:
         return self._pattern.sub(lambda m: self._names[m.group(0)], s) if self._pattern else s

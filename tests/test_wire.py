@@ -42,3 +42,23 @@ def test_event_payloads_round_trip() -> None:
     cmd = models.CommandEvent(index=3, step="ingest", tool="pdal", seconds=1.25, returncode=0)
     assert models.CommandEvent.model_validate(cmd.model_dump()) == cmd
     assert models.ErrorEvent(message="no").model_dump(exclude_none=True) == {"message": "no"}
+
+
+def test_zone_areas_and_volumes_are_never_negative_on_the_wire() -> None:
+    """`ZoneVolume` says so in words; the model and the schema clients validate with must hold it too."""
+    pytest.importorskip("argus_cortex")
+    import json
+
+    zone = {"name": "a", "area_m2": 4.0, "above_m3": 0.0, "below_m3": 3.0, "net_m3": -3.0}
+    zone |= {"area_above_m2": 0.0, "area_below_m2": 4.0, "void_percent": 0.0, "base": "plane"}
+    ground = {"ground_area_m2": 4.0, "ground_above_m3": 0.0, "ground_below_m3": 3.0, "ground_net_m3": -3.0}
+    assert models.ZoneVolume(**zone, **ground).net_m3 == -3.0  # the net volumes are signed
+    props = json.loads(models.wire_schema_text())["$defs"]["ZoneVolume"]["properties"]
+    unsigned = {k for k in zone | ground if k.endswith(("_m2", "_m3")) and "net" not in k}
+    assert len(unsigned) == 8
+    for name in unsigned:
+        with pytest.raises(ValidationError):
+            models.ZoneVolume(**{**zone, **ground, name: -0.001})
+        kinds = props[name].get("anyOf", [props[name]])
+        assert next(k for k in kinds if k["type"] == "number")["minimum"] == 0, name
+    assert "minimum" not in props["net_m3"]

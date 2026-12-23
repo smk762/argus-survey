@@ -3465,18 +3465,22 @@
       "description": "Volumes between an upper and a lower surface over one polygon.\n\nAreas and the above/below volumes are non-negative; ``net_m3`` and ``ground_net_m3`` are signed (above \u2212 below),\nas in ``VolumeReport.sign_convention``.",
       "properties": {
         "above_m3": {
+          "minimum": 0,
           "title": "Above M3",
           "type": "number"
         },
         "area_above_m2": {
+          "minimum": 0,
           "title": "Area Above M2",
           "type": "number"
         },
         "area_below_m2": {
+          "minimum": 0,
           "title": "Area Below M2",
           "type": "number"
         },
         "area_m2": {
+          "minimum": 0,
           "title": "Area M2",
           "type": "number"
         },
@@ -3497,6 +3501,7 @@
           "title": "Base Fit Rms M"
         },
         "below_m3": {
+          "minimum": 0,
           "title": "Below M3",
           "type": "number"
         },
@@ -3515,6 +3520,7 @@
         "ground_above_m3": {
           "anyOf": [
             {
+              "minimum": 0,
               "type": "number"
             },
             {
@@ -3527,6 +3533,7 @@
         "ground_area_m2": {
           "anyOf": [
             {
+              "minimum": 0,
               "type": "number"
             },
             {
@@ -3539,6 +3546,7 @@
         "ground_below_m3": {
           "anyOf": [
             {
+              "minimum": 0,
               "type": "number"
             },
             {
