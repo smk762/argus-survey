@@ -17,6 +17,30 @@ All notable changes to this project are documented here. The format follows
   their names, and so do the `$SURVEY_DATA_DIR` / `$SURVEY_JOBS_DIR` placeholders the API writes into paths
   (clients read them).- **argus-cortex 0.22 → 0.23** (`>=0.23.0,<0.24`; base dependency and the `server` extra) and **argus-ci v1.3.0 → v1.4.0**. argus-cortex 0.23 needs Python 3.12, so **`requires-python` is now `>=3.12`** (3.11 dropped from CI and the classifiers). `tools.sha256_file` is replaced by `argus_cortex.hashing.sha256_file` (same digest and errors). The new suite-rules hits are baselined.
 
+### Added
+- **Property-based tests** (`tests/test_properties.py`, Hypothesis, a dev dependency): CRS definitions, input paths,
+  path redaction, projinfo output, the snapped grid, blunder screening, the accuracy class test, profile ticks
+  and the `job.json` round trip are checked on generated input, with the cases they found pinned. CI and the image run a fixed set of examples;
+  `HYPOTHESIS_PROFILE=deep` runs thousands (#117).
+
+### Fixed
+- **A job ingested from a lon/lat cloud opens again.** The source CRS's `unit_factor` (metres per unit) was NaN for
+  degrees, which `job.json` stores as `null` and the next command refused as invalid. It is now `null` in the model
+  too, so jobs already written that way open as well.
+- **`job.json` is never replaced by one that can't be read back** (a NaN or infinite figure, a file name that is not
+  UTF-8): the step fails with the fields named and the last good record stays.
+- **Ground** refuses a cloud that covers no area, which has no ground density or spacing, instead of recording NaN.
+- **Wire:** `CrsRef.unit_factor` is `number | null`. `schema/survey-wire.schema.json` is regenerated, so
+  argus-sightline should regenerate its types (`npm run wire:local`, or `wire:pull` after the tag).
+- **An input path is resolved until it stops changing** before it is checked against `SURVEY_DATA_DIR`
+  (`config.resolve_under_root`), so the check is made on the place the path really names on every supported Python.
+  A path that cannot be resolved (`~user` for a user that does not exist, say) is now refused like any other bad
+  path (HTTP 400) instead of failing with an internal error.
+- `grid.snap` refuses, with a `SurveyError`, bounds whose coordinates are too large for the resolution (it raised
+  `OverflowError`, or returned a grid with no cells); `profile.nice_ticks` returns no ticks for bounds past ±1e300
+  or within 1e-300 of each other and of zero (it raised `OverflowError` or `ValueError`). Neither changes any real
+  survey's output.
+
 ## [0.4.0] - 2026-12-18
 
 ### Removed
@@ -38,12 +62,6 @@ All notable changes to this project are documented here. The format follows
   `schema/survey-wire.schema.json` is regenerated, its `step` event's `state` enum now `start|done|failed`
   (`test_wire::test_committed_schema_is_current` holds it to the models), so argus-sightline should regenerate its
   types from it (`npm run wire:local`, or `wire:pull` after the tag).
-
-### Added
-- **Property-based tests** (`tests/test_properties.py`, Hypothesis, a dev dependency): CRS definitions, input paths,
-  path redaction, projinfo output, the snapped grid, blunder screening, the accuracy class test and profile ticks
-  are checked on generated input, with the cases they found pinned. CI and the image run a fixed set of examples;
-  `HYPOTHESIS_PROFILE=deep` runs thousands (#117).
 
 ### Security
 - **The API names files under its roots, not the host's layout.** `GET /jobs/{id}` and every SSE frame rewrite the
@@ -71,14 +89,6 @@ All notable changes to this project are documented here. The format follows
   `test_rules` treats protocol-relative (`//cdn/x`) and whitespace-padded URLs as external when checking SRI.
 
 ### Fixed
-- **An input path is resolved until it stops changing** before it is checked against `SURVEY_DATA_DIR`
-  (`config.resolve_under_root`), so the check is made on the place the path really names on every supported Python.
-  A path that cannot be resolved (`~user` for a user that does not exist, say) is now refused like any other bad
-  path (HTTP 400) instead of failing with an internal error.
-- `grid.snap` refuses, with a `SurveyError`, bounds whose coordinates are too large for the resolution (it raised
-  `OverflowError`, or returned a grid with no cells); `profile.nice_ticks` returns no ticks for bounds past ±1e300
-  or within 1e-300 of each other and of zero (it raised `OverflowError` or `ValueError`). Neither changes any real
-  survey's output.
 - **Server:** a step whose worker thread can't start (thread exhaustion) frees its job, which answered 409 "already
   processing" until a restart. Parallel tiles' SSE `command` frames are sent in `index` order.
 - **Volume:** `difference_bands.tif` is removed when `gdal raster calc` itself fails part-way, too.

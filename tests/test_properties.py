@@ -1,6 +1,6 @@
 """Property tests (#117) for the code that reads input it does not control, or decides something that matters:
 CRS definitions, input paths, path redaction, projinfo output, the snapped grid, blunder screening and the
-accuracy class test. Example tests pin the cases someone thought of; these generate the rest.
+accuracy class test, and the job.json round trip. Example tests pin the cases someone thought of; these generate the rest.
 
 Where there is a second way to get the answer (a link-by-link walk of the tree, exact fractions, a plain string
 rule), the property is agreement with it. Elsewhere it is what must hold for any input: a parse never raises,
@@ -16,6 +16,9 @@ import os
 import random
 import re
 import tempfile
+import types
+import typing
+from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -23,9 +26,11 @@ from typing import Any
 import pytest
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
+from pydantic import BaseModel
 
 from argus_survey import accuracy, config, crs, grid
-from argus_survey.models import AccuracyGroup, SurveyError
+from argus_survey.jobs import load_sidecar, save_sidecar
+from argus_survey.models import AccuracyGroup, JobSidecar, SurveyError
 from argus_survey.profile import nice_ticks
 from argus_survey.server.app import PathRedactor
 
@@ -680,3 +685,86 @@ def test_ticks_cover_a_drawable_range(lo: float, span: float, target: int) -> No
         step = (ticks[-1] - ticks[0]) / (len(ticks) - 1)
         assert span / target - slack <= step <= widest + slack
         assert all(abs((b - a) - step) <= slack for a, b in zip(ticks, ticks[1:], strict=False))
+
+
+# ── job.json ────────────────────────────────────────────────────────────────
+
+
+def _values(tp: Any, floats: st.SearchStrategy[float]) -> st.SearchStrategy[Any]:
+    """Values of a wire type, read off the models themselves, so a field added later is covered as it is added
+    (and a type this doesn't know fails the test). *floats* is what a float field may hold."""
+    plain: dict[Any, st.SearchStrategy[Any]] = {
+        int: st.integers(),
+        float: floats,
+        bool: st.booleans(),
+        str: st.text(max_size=8),
+        datetime: st.datetimes(timezones=st.just(UTC)),
+        # what a free-form field (step parameters, product meta) can hold and JSON can say
+        Any: st.recursive(
+            st.none()
+            | st.booleans()
+            | st.integers()
+            | st.floats(allow_nan=False, allow_infinity=False)
+            | st.text("aé"),
+            lambda inner: st.lists(inner, max_size=2) | st.dictionaries(st.text("ab"), inner, max_size=2),
+            max_leaves=3,
+        ),
+    }
+    if tp in plain:
+        return plain[tp]
+    origin, args = typing.get_origin(tp), typing.get_args(tp)
+    if origin is typing.Literal:
+        return st.sampled_from(args)
+    if origin in (typing.Union, types.UnionType):
+        return st.one_of(*(st.none() if a is type(None) else _values(a, floats) for a in args))
+    if origin is list:
+        return st.lists(_values(args[0], floats), max_size=2)
+    if origin is dict:
+        return st.dictionaries(_values(args[0], floats), _values(args[1], floats), max_size=2)
+    if origin is tuple:
+        return st.tuples(*(_values(a, floats) for a in args))
+    if isinstance(tp, type) and issubclass(tp, BaseModel):
+        return st.deferred(lambda: _models(tp, floats))
+    raise TypeError(f"no values for {tp!r}: teach this strategy the new wire type")
+
+
+def _models(model: type[BaseModel], floats: st.SearchStrategy[float]) -> st.SearchStrategy[Any]:
+    fields: dict[str, st.SearchStrategy[Any]] = {}
+    for name, field in model.model_fields.items():
+        values = _values(field.annotation, floats)
+        low = next((m.ge for m in field.metadata if hasattr(m, "ge")), None)
+        if low is not None:
+            values = values.filter(lambda v, low=low: v is None or v >= low)
+        fields[name] = values
+    return st.builds(model, **fields)
+
+
+finite = st.floats(allow_nan=False, allow_infinity=False)
+
+
+@given(_models(JobSidecar, finite))
+def test_a_saved_sidecar_loads_back_the_same(sidecar: JobSidecar) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        save_sidecar(Path(tmp), sidecar)
+        assert load_sidecar(Path(tmp)) == sidecar
+
+
+not_finite = st.sampled_from([math.nan, math.inf, -math.inf])
+KEPT = JobSidecar(job_id="kept", package_version="1")
+
+
+@given(_models(JobSidecar, st.one_of(finite, not_finite)), st.sampled_from(["ok", "\udcff.laz"]))
+@example(KEPT.model_copy(update={"timings": {"qa": math.nan}}), "ok")
+@example(KEPT, "\udcff.laz")  # a file name that is not UTF-8, as os.fsdecode gives it
+def test_a_sidecar_that_would_not_load_never_replaces_one_that_does(sidecar: JobSidecar, warning: str) -> None:
+    """JSON has no NaN, infinity or lone surrogate. Whatever a step recorded, the job still opens afterwards."""
+    sidecar = sidecar.model_copy(update={"warnings": [warning]})
+    with tempfile.TemporaryDirectory() as tmp:
+        save_sidecar(Path(tmp), KEPT)
+        try:
+            save_sidecar(Path(tmp), sidecar)
+        except SurveyError:
+            assert load_sidecar(Path(tmp)) == KEPT
+            assert [p.name for p in Path(tmp).iterdir()] == ["job.json"]
+        else:
+            assert load_sidecar(Path(tmp)).job_id == sidecar.job_id
