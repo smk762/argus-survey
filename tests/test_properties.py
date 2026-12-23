@@ -331,9 +331,16 @@ def _redactor(roots: tuple[str, str]) -> tuple[PathRedactor, dict[str, str]]:
     return PathRedactor({name: Path(root) for root, name in names.items()}), names
 
 
+def _starts_a_path(text: str, at: int) -> bool:
+    """Whether the `/` at *at* starts a path, and is not inside a longer one (`/mnt/data/in` for the root `/data/in`)."""
+    return at == 0 or not (text[at - 1].isalnum() or text[at - 1] in "_.~+-")
+
+
 def _ends_a_name(text: str, at: int) -> bool:
-    """Whether the path component ending just before *at* ends there: nothing follows that a name is spelled with."""
-    return at >= len(text) or not (text[at].isalnum() or text[at] in "_.-")
+    """Whether the path component ending just before *at* ends there: nothing follows that a name is spelled with.
+    Full stops with nothing of a name after them end a sentence, not a name."""
+    rest = text[at:].lstrip(".")
+    return not rest or not (rest[0].isalnum() or rest[0] in "_~+@%-")
 
 
 def _whole_component_roots(text: str, roots: tuple[str, ...]) -> list[tuple[int, str]]:
@@ -341,7 +348,7 @@ def _whole_component_roots(text: str, roots: tuple[str, ...]) -> list[tuple[int,
     for root in roots:
         at = text.find(root)
         while at != -1:
-            if _ends_a_name(text, at + len(root)):
+            if _starts_a_path(text, at) and _ends_a_name(text, at + len(root)):
                 found.append((at, root))
             at = text.find(root, at + 1)
     return found
@@ -379,6 +386,8 @@ def _strings(node: Any) -> list[str]:
 
 
 @given(roots_and_texts(), st.integers(0, 3))
+@example((("/var", "/srv"), ["/var/var"]), 0)  # the second is a directory under the root, not the root
+@example((("/srv/data", "/var"), ["read /srv/data. Then //srv/data/x", "/mnt/srv/data", "/srv/data+old"]), 0)
 def test_no_redacted_string_names_a_root_and_redacting_twice_changes_nothing(drawn, shape: int) -> None:
     roots, texts = drawn
     redact, _ = _redactor(roots)
@@ -396,7 +405,8 @@ FILE_SEGMENTS = st.lists(st.sampled_from(["site.laz", "sub", "a-b", "job1", "dtm
 @given(
     roots=root_pairs(),
     which=st.integers(0, 1),
-    more=st.text("abz019_.-", min_size=0, max_size=4),
+    # full stops alone read as the end of a sentence after the root, so they don't spell a longer name
+    more=st.text("abz019_.-+~@%", max_size=4).filter(lambda s: not s or s.strip(".")),
     rest=FILE_SEGMENTS,
 )
 @example(roots=("/srv/data/in", "/var/jobs"), which=0, more="puts", rest=["site.laz"])
