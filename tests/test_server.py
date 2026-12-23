@@ -63,6 +63,40 @@ def test_path_fence(roots, bad: str) -> None:  # type: ignore[no-untyped-def]
     assert events[-1][0] == "error" and "escapes" in events[-1][1]["message"]
 
 
+@pytest.mark.parametrize(
+    ("step", "body"),
+    [
+        ("ingest", {"inputs": ["NAME"]}),
+        ("ingest", {"inputs": ["site/a.laz"], "crop": "NAME"}),
+        ("run", {"inputs": ["NAME"]}),
+        ("run", {"inputs": ["site/a.laz"], "crop": "NAME"}),
+        ("volume", {"polygon": "NAME"}),
+        ("volume", {"polygon": "pile.geojson", "base": "surface:NAME"}),
+        ("cutfill", {"design": "NAME"}),
+        ("cutfill", {"design": "site/a.laz", "polygon": "NAME"}),
+        ("change", {"against": "j2", "polygon": "NAME"}),
+        ("accuracy", {"checks": "NAME", "crs": "EPSG:7850+5711"}),
+        ("profile", {"line_file": "NAME"}),
+        ("export", {"points": "las", "polygon": "NAME"}),
+    ],
+)
+def test_every_file_name_in_a_body_is_fenced(roots, step: str, body: dict) -> None:  # type: ignore[no-untyped-def]
+    """docs/api.md: each field that names a file resolves under the data root, refused in the stream's `error` event."""
+    from argus_survey.jobs import JobStore
+
+    for job in ("j1", "j2"):
+        JobStore(roots[1]).open(job, create=True)
+    c = client(roots, True)
+    for name, why in {
+        "../secret.laz": "escapes the configured root",
+        "/etc/passwd": "escapes the configured root",
+        "nope.laz": "not found under the data root",
+    }.items():
+        r = c.post(f"/jobs/j1/{step}", json=json.loads(json.dumps(body).replace("NAME", name)))
+        event, data = sse(r.text)[-1]
+        assert r.status_code == 200 and event == "error" and why in data["message"], (name, data)
+
+
 def test_ids_and_steps_validated(roots) -> None:  # type: ignore[no-untyped-def]
     c = client(roots, True)
     assert c.get("/jobs/..%2Fx").status_code in {400, 404}

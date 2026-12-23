@@ -16,8 +16,13 @@ clients disable their write controls on it. A read never changes a job: map view
 
 Clients never send filesystem paths:
 
-- **Inputs** are names relative to `ARGUS_SURVEY_DATA_DIR` (`/data/in` in the image), resolved under that root. A name
-  that escapes it is refused (`400`), and one that doesn't exist is `404`. `GET /inputs` lists what is there.
+- **Inputs** are names relative to `ARGUS_SURVEY_DATA_DIR` (`/data/in` in the image), resolved under that root. `GET
+  /inputs` lists what is there. The same rule covers every body field that names a file: `inputs` and `crop` (`ingest`,
+  `run`), `polygon` (`volume`, `cutfill`, `change`, `export`), the name in `base: "surface:<name>"` (`volume`), `design`
+  (`cutfill`), `checks` (`accuracy`) and `line_file` (`profile`). A name that leads out of the root (`..`, an absolute
+  path elsewhere, a symlink) or doesn't exist is refused before the step reads anything. The step has been accepted by
+  then, so the refusal is the stream's [`error` event](#server-sent-events) ("escapes the configured root", "not found
+  under the data root"), not a `400` or `404` status.
 - **Jobs** are ids matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, under `ARGUS_SURVEY_JOBS_DIR`.
 - **Products** are addressed by `(job id, kind)`.
 
@@ -32,7 +37,7 @@ Clients never send filesystem paths:
 | `GET /doctor` | the toolchain report, as `argus-survey doctor`, plus `ok` |
 | `GET /inputs` | `{points, vectors, rasters, tables}`: names under `ARGUS_SURVEY_DATA_DIR`, by file type |
 | `GET /jobs` | `{jobs: [JobDigest]}` |
-| `GET /jobs/{id}` | the sidecar (`job.json`); see [Provenance](provenance.md). Paths under the host's data and jobs roots read `$SURVEY_DATA_DIR/…` and `$SURVEY_JOBS_DIR/…`, in `inputs`, recorded argv and pipelines alike (SSE frames too); `job.json` on disk keeps them exact |
+| `GET /jobs/{id}` | the sidecar (`job.json`); see [Provenance](provenance.md). Paths under the host's data and jobs roots read `$SURVEY_DATA_DIR/…` and `$SURVEY_JOBS_DIR/…`, in `inputs`, recorded argv and pipelines alike (SSE frames too); `job.json` on disk keeps them exact. The two are fixed placeholders for `ARGUS_SURVEY_DATA_DIR` and `ARGUS_SURVEY_JOBS_DIR`, spelled without the prefix because clients read them; they are not settings to look up |
 | `GET /jobs/{id}/{kind}` | a product by kind (`copc`, `dtm`, `report`, …), with HTTP Range (`206`), so COPC readers stream it. `404` if the job has no such product, `410` if it is recorded but missing on disk |
 | `GET /jobs/{id}/web/{kind}` | a map view: a raster gives `RasterView` (`{kind, png, url, coordinates, range, ramp}`, lon/lat corners), a vector gives WGS 84 GeoJSON |
 | `GET /jobs/{id}/web/{kind}/image` | the raster map view's EPSG:3857 PNG |
