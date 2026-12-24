@@ -145,6 +145,8 @@ def test_blunders_without_a_class_are_screened_leave_one_out() -> None:
     assert group_stats(_rows([0.01, 0.01, 5.0], "VVA"), "VVA", None).blunders == ["p2"]
     assert group_stats(_rows([0.01, -0.02, 0.015, 5.0]), "NVA", None).blunders == ["p3"]
     assert group_stats(_rows([0.01, 5.0], "VVA"), "VVA", None).blunders == []  # too few to screen
+    assert group_stats(_rows([0.0, 0.0, 5.0], "VVA"), "VVA", None).blunders == ["p2"]  # the others' RMSE is 0
+    assert group_stats(_rows([0.0, 0.0, 0.0], "VVA"), "VVA", None).blunders == []
 
 
 def test_nva_pass_fail_matches_the_printed_rmse() -> None:
