@@ -50,16 +50,20 @@ def test_only_a_commit_on_dev_or_main_is_released(tmp_path: Path) -> None:
     git(forge, "tag", "on-both")
     git(forge, "branch", "main")
     git(forge, "commit", "-q", "--allow-empty", "-m", "second")
-    git(forge, "tag", "on-dev")  # a release candidate, before the release PR
+    git(forge, "tag", "released")  # on dev, and on main through the release merge below
     git(forge, "checkout", "-q", "-b", "feature")
     git(forge, "commit", "-q", "--allow-empty", "-m", "not reviewed")
     git(forge, "tag", "on-feature")
     git(forge, "checkout", "-q", "main")
     git(forge, "merge", "-q", "--no-ff", "-m", "Release", "dev")
     git(forge, "tag", "-a", "-m", "annotated", "release-merge")  # main's own merge commit, which dev lacks
+    git(forge, "checkout", "-q", "dev")
+    git(forge, "commit", "-q", "--allow-empty", "-m", "third")
+    git(forge, "tag", "only-on-dev")  # a release candidate, before the release PR
     git(tmp_path, "clone", "-q", str(forge), str(runner))
     script = run_block("merge-base --is-ancestor")
-    for tag, ok in {"on-both": True, "on-dev": True, "release-merge": True, "on-feature": False}.items():
+    allowed = dict.fromkeys(("on-both", "released", "release-merge", "only-on-dev"), True)
+    for tag, ok in {**allowed, "on-feature": False}.items():
         git(runner, "checkout", "-q", tag)
         done = bash(script, runner, env)
         assert (done.returncode == 0) is ok, (tag, done.stdout, done.stderr)
@@ -85,8 +89,8 @@ def test_every_release_job_waits_for_the_build() -> None:
 
 
 @needs_bash
-@pytest.mark.parametrize("healthy", [True, False])
-def test_the_health_check_leaves_no_container(tmp_path: Path, healthy: bool) -> None:
+@pytest.mark.parametrize(("healthy", "logs"), [(True, True), (False, True), (True, False)])
+def test_the_health_check_leaves_no_container(tmp_path: Path, healthy: bool, logs: bool) -> None:
     """The step run twice on one runner, as a retry on a kept machine does: `--name survey` must be free again."""
     stubs = tmp_path / "bin"
     stubs.mkdir()
@@ -95,6 +99,7 @@ def test_the_health_check_leaves_no_container(tmp_path: Path, healthy: bool) -> 
         "docker": f"""case "$1" in
   run) [ ! -e "{box}" ] || {{ echo "name survey is in use" >&2; exit 125; }}; touch "{box}" ;;
   rm) rm -f "{box}" ;;
+  logs) exit {0 if logs else 1} ;;
 esac""",
         "curl": "echo '{}'" if healthy else "exit 7",
         "jq": "echo 1.0",
@@ -109,7 +114,7 @@ esac""",
     for _ in range(2):
         done = bash(script, tmp_path, env)
         assert "in use" not in done.stderr
-        assert (done.returncode == 0) is healthy, done.stderr
+        assert (done.returncode == 0) is (healthy and logs), done.stderr
         assert not box.exists(), "the container outlives the step"
 
 

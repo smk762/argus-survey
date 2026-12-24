@@ -180,7 +180,6 @@ jobs:
             sleep 2
           done
           docker logs survey
-          docker rm -f survey >/dev/null
           got=$(jq -r '.version // empty' <<<"$health")
           echo "image reports ${got:-nothing}, tag is $WANT"
           GOT="$got" uv run --no-project --with packaging python -c \
