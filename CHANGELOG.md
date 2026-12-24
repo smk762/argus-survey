@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Breaking (wire):** a request to the ground or run step whose `method` is anything but `smrf` or `csf`
+  (`GroundBody.method`, `RunBody.method`) is now refused with a 422; it used to be accepted and fail in the step.
+  Both use the enum `GroundReport.method` records. `schema/survey-wire.schema.json` is regenerated (the two request
+  `method` fields gain the enum; `job.json` is unchanged), so argus-sightline must regenerate its types
+  (`npm run wire:local`, or `wire:pull` after the tag).
 - **The release image is checked before it is pushed.** `release.yml` built and pushed the image (the version tag,
   and `:latest` on a final) and only then asked it for `/health`; a failed check left the bad image published. It
   now builds into the runner, checks `/health` there, and pushes afterwards from the same build cache.
@@ -42,6 +47,9 @@ All notable changes to this project are documented here. The format follows
   too, so jobs already written that way open as well.
 - **`job.json` is never replaced by one that can't be read back** (a NaN or infinite figure, a file name that is not
   UTF-8): the step fails with the fields named and the last good record stays.
+- **A check point that misses beside others that fit exactly is listed as a blunder.** With no accuracy class to
+  judge by, a residual is compared with 3 × the RMSE of the other residuals; when that was exactly 0 nothing was
+  flagged. The reported statistics are unchanged.
 - **Ground** refuses a cloud that covers no area, which has no ground density or spacing, instead of recording NaN.
 - **Wire:** `CrsRef.unit_factor` is `number | null`. `schema/survey-wire.schema.json` is regenerated, so
   argus-sightline should regenerate its types (`npm run wire:local`, or `wire:pull` after the tag).
@@ -58,10 +66,6 @@ All notable changes to this project are documented here. The format follows
   pass the check once that step ended, and save its stale copy over the finished step's products, steps and
   commands. The job is now taken first (409 if a step is running) and read afterwards; a job that can't be opened
   is given back.
-- **Wire:** `GroundBody.method` and `RunBody.method` are `smrf` or `csf`, the same enum `GroundReport.method`
-  records (one shared type). Any other value is now a 422 on the request; it used to be accepted and fail in the
-  step. `schema/survey-wire.schema.json` is regenerated (the two request `method` fields gain the enum; `job.json`
-  is unchanged), so argus-sightline should regenerate its types (`npm run wire:local`, or `wire:pull` after the tag).
 
 ### Security
 - **A product's file is one of the job's own.** `Job.path()` refuses a name that leaves the job dir (`..`, an

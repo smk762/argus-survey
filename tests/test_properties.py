@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import operator
 import os
 import random
 import re
@@ -26,7 +27,7 @@ from typing import Any
 import pytest
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from argus_survey import accuracy, config, crs, grid
 from argus_survey.jobs import load_sidecar, save_sidecar
@@ -583,11 +584,18 @@ def _exact_blunders(residuals: list[tuple[str, float]], target_m: float | None) 
             if len(es) < 3:
                 continue
             mine, limit = e * e * (len(es) - 1), 9 * (total - e * e)  # |e| > 3 × RMSE of the others
-        if abs(mine - limit) <= EDGE * max(mine, limit):
+        # zero against zero is not a close call: no error, so no blunder, whatever rounding does
+        if max(mine, limit) > 0 and abs(mine - limit) <= EDGE * max(mine, limit):
             on_edge = True
-        if limit > 0 and mine > limit:
+        if mine > limit:
             out.add(i)
     return out, on_edge
+
+
+def test_the_exact_rule_at_zero() -> None:
+    """A perfect fit has nothing on the edge, and one error beside perfect others is beyond 3 × their RMSE of zero."""
+    assert _exact_blunders([("a", 0.0), ("b", 0.0), ("c", 0.0)], None) == (set(), False)
+    assert _exact_blunders([("a", 0.0), ("b", 0.0), ("c", 5.0)], None) == ({"c"}, False)
 
 
 @given(
@@ -738,18 +746,33 @@ def _values(tp: Any, floats: st.SearchStrategy[float]) -> st.SearchStrategy[Any]
     raise TypeError(f"no values for {tp!r}: teach this strategy the new wire type")
 
 
+BOUNDS = {"ge": operator.ge, "gt": operator.gt, "le": operator.le, "lt": operator.lt}
+
+
 def _models(model: type[BaseModel], floats: st.SearchStrategy[float]) -> st.SearchStrategy[Any]:
     fields: dict[str, st.SearchStrategy[Any]] = {}
     for name, field in model.model_fields.items():
         values = _values(field.annotation, floats)
-        low = next((m.ge for m in field.metadata if hasattr(m, "ge")), None)
-        if low is not None:
-            values = values.filter(lambda v, low=low: v is None or v >= low)
+        for bound, holds in BOUNDS.items():
+            for limit in (getattr(m, bound) for m in field.metadata if hasattr(m, bound)):
+                values = values.filter(lambda v, limit=limit, holds=holds: v is None or holds(v, limit))
         fields[name] = values
     return st.builds(model, **fields)
 
 
 finite = st.floats(allow_nan=False, allow_infinity=False)
+
+
+class _Bounded(BaseModel):
+    above: float = Field(gt=0)
+    below: int = Field(lt=0)
+    within: int | None = Field(ge=1, le=3)
+
+
+@given(_models(_Bounded, finite))
+def test_generated_models_keep_every_bound(model: _Bounded) -> None:
+    """The strategy drops values a bound refuses; one it missed would fail as the model is built."""
+    assert model.above > 0 and model.below < 0 and (model.within is None or 1 <= model.within <= 3)
 
 
 @given(_models(JobSidecar, finite))
