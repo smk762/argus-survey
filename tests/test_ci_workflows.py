@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
 import pytest
+from test_dockerfile_pins import code
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK = ROOT / "scripts" / "check-main-on-dev.sh"
@@ -90,7 +92,8 @@ def test_the_branches_job_checks_every_commit_main_has() -> None:
     assert "scripts/check-main-on-dev.sh HEAD origin/dev" in branches
     assert "HEAD^{tree}" not in branches, "the tip's tree alone is compared again"
     assert re.search(r"fetch-depth:\s*0\b", branches), "the check needs main's and dev's whole history"
-    assert os.access(CHECK, os.X_OK), "the workflow runs the script directly"
+    # the owner's bit, not os.access: as root any execute bit makes that true
+    assert CHECK.stat().st_mode & stat.S_IXUSR, "the workflow runs the script directly"
 
 
 def test_no_dist_artifact_from_a_main_commit_that_fails_the_branches_check() -> None:
@@ -107,19 +110,38 @@ def test_no_dist_artifact_from_a_main_commit_that_fails_the_branches_check() -> 
     assert "always()" not in text and "!cancelled()" in text
 
 
+# A step publishes by a `push:` input that isn't false (the value on the key's own line), a docker or compose push, a
+# build told to push, or a manifest created straight in the registry.
+PUSHES = re.compile(
+    r"""(?:^[ \t]+(?:- )?|[{,][ \t]*)["']?push["']?[ \t]*:[ \t]*(?!["']?(?i:false)["']?(?![\w.-]))[^\s#]"""
+    r"|\bdocker[ \t]+(?:(?:image|compose)[ \t]+)?push\b|(?<![\w-])--push\b|\btype=registry\b|\bpush=true\b"
+    r"|\bimagetools[ \t]+create\b",
+    re.M,
+)
+BUILDS = re.compile(r"docker/(?:build-push|bake)-action|\bdocker[ \t]+(?:buildx[ \t]+)?(?:build|bake)\b")
+
+
+def publish_steps(workflow: str) -> list[str]:
+    """The publish-image job's steps without their comments, which would otherwise count for the step above them."""
+    return re.split(r"^(?=      - )", code(job(workflow, "publish-image")), flags=re.M)[1:]
+
+
+def health_check(steps: list[str]) -> int | None:
+    """The step that asks the image for /health, by what it runs and not by what it is called."""
+    return next((i for i, s in enumerate(steps) if re.search(r"\bcurl\b[^\n]*/health\b", s)), None)
+
+
 def pushes_before_the_health_check(workflow: str) -> list[str]:
     """Steps of the publish-image job that can push before the image has answered /health, by name or action."""
-    steps = re.split(r"^(?=      - )", job(workflow, "publish-image"), flags=re.M)[1:]
-    checked = next((i for i, s in enumerate(steps) if "/health" in s and re.search(r"^\s+run:", s, re.M)), None)
+    steps = publish_steps(workflow)
+    checked = health_check(steps)
     if checked is None:
         return ["(no /health check)"]
     early = []
-    for step in steps[:checked]:
-        lines = [line for line in step.splitlines() if not line.lstrip().startswith("#")]
-        body = "\n".join(lines)
-        if re.search(r"^\s+push:\s*(?!false\b)\S", body, re.M) or re.search(r"\bdocker\s+(?:image\s+)?push\b", body):
-            label = re.search(r"^\s+(?:- )?(?:name|uses):\s*(.+)$", body, re.M)
-            early.append(label.group(1).strip() if label else body.strip().splitlines()[0])
+    for step in steps[: checked + 1]:
+        if PUSHES.search(step):
+            label = re.search(r"^\s+(?:- )?(?:name|uses):\s*(.+)$", step, re.M)
+            early.append(label.group(1).strip() if label else step.strip().splitlines()[0])
     return early
 
 
@@ -127,14 +149,22 @@ def test_the_image_is_pushed_only_after_it_reports_its_version() -> None:
     """A release image whose /health names the wrong version must not already be on GHCR, least of all as :latest."""
     text = RELEASE.read_text(encoding="utf-8")
     assert pushes_before_the_health_check(text) == []
-    publish = job(text, "publish-image")
-    assert len(re.findall(r"^\s+push:\s*true\b", publish, re.M)) == 1, "one step pushes, after the check"
-    assert re.search(r"^\s+load:\s*true\b", publish, re.M), "the checked image is built into the runner's docker"
-    assert "IMAGE: ghcr.io/" not in publish, "the check runs an image pulled from the registry"
+    steps = publish_steps(text)
+    checked = health_check(steps)
+    assert checked is not None
+    pushing = [s for s in steps if PUSHES.search(s)]
+    assert len(pushing) == 1, "one step pushes, after the check"
+    # what is pushed is the image that was checked: built once, loaded, run by that name and re-tagged, never rebuilt
+    builds = [s for s in steps if BUILDS.search(s)]
+    assert len(builds) == 1, "a second build pushes an image nothing has checked"
+    assert re.search(r"^\s+load:\s*true\b", builds[0], re.M), "the checked image is built into the runner's docker"
+    assert re.search(r"^\s+tags:\s*argus-survey:candidate\s*$", builds[0], re.M)
+    assert re.search(r"^\s+IMAGE:\s*argus-survey:candidate\s*$", steps[checked], re.M), "the check runs another image"
+    assert "ghcr.io" not in steps[checked], "the check runs an image pulled from the registry"
+    assert 'docker tag argus-survey:candidate "$tag"' in pushing[0] and 'docker push "$tag"' in pushing[0]
 
 
-def test_the_push_guard_reads_the_order_of_steps() -> None:
-    late = """jobs:
+LATE = """jobs:
   publish-image:
     steps:
       - name: Build
@@ -145,17 +175,62 @@ def test_the_push_guard_reads_the_order_of_steps() -> None:
       - name: Check
         run: curl -fsS http://127.0.0.1:8107/health
       - name: Push
-        uses: docker/build-push-action@abc
-        with:
-          push: true
+        run: docker push "$tag"
 """
-    assert pushes_before_the_health_check(late) == []
-    early = late.replace("          push: false\n", "          push: true\n")
+
+
+def test_the_push_guard_reads_the_order_of_steps() -> None:
+    assert pushes_before_the_health_check(LATE) == []
+    early = LATE.replace("          push: false\n", "          push: true\n")
     assert pushes_before_the_health_check(early) == ["Build"]
-    templated = late.replace("push: false", "push: ${{ github.event_name == 'push' }}")
-    assert pushes_before_the_health_check(templated) == ["Build"]
-    shell = late.replace("      - name: Check\n", "      - run: docker push ghcr.io/x/y:1\n      - name: Check\n")
+    shell = LATE.replace("      - name: Check\n", "      - run: docker push ghcr.io/x/y:1\n      - name: Check\n")
     assert pushes_before_the_health_check(shell) == ["- run: docker push ghcr.io/x/y:1"]
-    commented = late.replace("          push: false\n", "          # push: true\n")
-    assert pushes_before_the_health_check(commented) == []
-    assert pushes_before_the_health_check(late.replace("/health", "/ready")) == ["(no /health check)"]
+    assert pushes_before_the_health_check(LATE.replace("/health", "/ready")) == ["(no /health check)"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["true", '"true"', "'true'", "${{ inputs.push }}", "true # after the build", "True"],
+)
+def test_the_push_guard_reads_a_push_input_however_it_is_spelled(value: str) -> None:
+    assert pushes_before_the_health_check(LATE.replace("push: false", f"push: {value}")) == ["Build"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "push: false",
+        'push: "false"',
+        "push: 'false'  # not yet",
+        "push:\n            - a-mapping-key-not-a-push",
+        "# push: true",
+        "push: false  # docker push happens later",
+    ],
+)
+def test_the_push_guard_leaves_a_step_that_does_not_push(line: str) -> None:
+    assert pushes_before_the_health_check(LATE.replace("push: false", line)) == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "docker image push x",
+        "docker compose push",
+        "docker buildx build --push .",
+        "docker build --push -t x .",
+        "docker buildx build --output type=registry .",
+        "docker buildx build --output type=image,push=true .",
+        "docker buildx imagetools create -t x y",
+    ],
+)
+def test_the_push_guard_reads_every_way_of_pushing_from_a_shell(command: str) -> None:
+    early = LATE.replace("      - name: Check\n", f"      - name: Early\n        run: {command}\n      - name: Check\n")
+    assert pushes_before_the_health_check(early) == ["Early"]
+
+
+@pytest.mark.parametrize("comment", ["      # must answer /health first", "        true  # curl .../health comes next"])
+def test_a_comment_naming_health_is_not_the_health_check(comment: str) -> None:
+    step = f"      - name: Early\n        run: |\n          docker push x\n{comment}\n"
+    text = LATE.replace("      - name: Check\n", step + "      - name: Check\n")
+    assert pushes_before_the_health_check(text) == ["Early"]
+    assert pushes_before_the_health_check(text.replace("run: curl -fsS", "run: true #")) == ["(no /health check)"]
