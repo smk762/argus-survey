@@ -41,6 +41,10 @@ All notable changes to this project are documented here. The format follows
   path redaction, projinfo output, the snapped grid, blunder screening, the accuracy class test, profile ticks
   and the `job.json` round trip are checked on generated input, with the cases they found pinned. CI and the image run a fixed set of examples;
   `HYPOTHESIS_PROFILE=deep` runs thousands (#117).
+- **Release:** `release.yml` refuses a `v*` tag whose commit is on neither `dev` nor `main` before it builds or
+  publishes anything, and its `/health` check removes its container however it ends.
+- **CI:** `branch-rules.yml` runs argus-ci's shared branch rules (a PR into `main` only from this repo's `dev`, `main`
+  never ahead of `dev`, no `main`-only commit on a branch), and runs them again when a PR is retargeted.
 
 ### Fixed
 - **A job ingested from a lon/lat cloud opens again.** The source CRS's `unit_factor` (metres per unit) was NaN for

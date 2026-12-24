@@ -44,6 +44,8 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | A file the image build downloads (micromamba, datum grids) used before its pinned hash is checked | `test_dockerfile_pins::test_micromamba_is_checked_before_it_is_unpacked`, `::test_the_lock_script_uses_the_same_pinned_micromamba`; the grids by `sha256sum -c env/proj-grids.sha256` |
 | A package pinned in the conda lock when `env/lock.sh` had no hash from outside the archive to check it against (the channel's sha256 on a fresh resolve, the old lock's on `--rehash`) | `test_dockerfile_pins::test_the_lock_script_pins_no_archive_it_could_not_check` |
 | A release tag without its `## [X.Y.Z]` CHANGELOG section | `release.yml` build job, before anything publishes |
+| A release built or published from a tag on neither `dev` nor `main` | `test_release_workflow::test_only_a_commit_on_dev_or_main_is_released`, `::test_every_release_job_waits_for_the_build` |
+| An open PR retargeted to `main` without the branch rules being checked again | `test_release_workflow::test_the_branch_rules_run_again_when_a_pr_is_retargeted` |
 | A CHANGELOG version with a category heading twice | `test_changelog::test_each_version_lists_its_categories_once_each` |
 | Work on `main` that `dev` lacks, or a PR into `main` other than the release PR from `dev` | CI `branches` job |
 | A commit on `main` whose tree `dev` never had, under a tip that matches `dev` (the check walks every commit `main` has and `dev` lacks) | `scripts/check-main-on-dev.sh`; `test_ci_workflows::test_a_commit_dev_lacks_under_a_tip_that_matches_dev_is_refused`, `::test_the_branches_job_checks_every_commit_main_has` |
