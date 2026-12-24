@@ -10,7 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - **The release image is checked before it is pushed.** `release.yml` built and pushed the image (the version tag,
   and `:latest` on a final) and only then asked it for `/health`; a failed check left the bad image published. It
-  now builds into the runner, checks `/health` there, and pushes afterwards from the same build cache.
+  now builds into the runner, checks `/health` there, and then tags and pushes that same loaded image, so nothing is
+  built twice. The pushed image no longer carries BuildKit's default provenance attestation.
 - **CI's `branches` job checks every commit `main` has and `dev` lacks**, not only the pushed tip
   (`scripts/check-main-on-dev.sh`), and `build` waits for it, so a `main` commit that fails it gets no `dist`
   artifact.

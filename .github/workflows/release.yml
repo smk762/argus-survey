@@ -171,18 +171,16 @@ jobs:
           echo "image reports ${got:-nothing}, tag is $WANT"
           GOT="$got" uv run --no-project --with packaging python -c \
             "import os, sys; from packaging.version import Version as V; sys.exit(V(os.environ['GOT']) != V(os.environ['WANT']))"
-      # The same build again, every layer from the builder's cache: this pushes the image that was just checked.
+      # The loaded image itself, under each release tag: a second build could differ from what was checked.
       - name: Push the checked image
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: ./Dockerfile
-          push: true
-          build-args: |
-            VERSION=${{ steps.meta.outputs.version }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          [ -n "$TAGS" ] || { echo "::error::no image tags to push"; exit 1; }
+          while IFS= read -r tag; do
+            docker tag argus-survey:candidate "$tag"
+            docker push "$tag"
+          done <<<"$TAGS"
 
   github-release:
     # The GitHub Release is the last step, so it only appears once the version is
