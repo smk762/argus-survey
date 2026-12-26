@@ -217,6 +217,15 @@ class Job:
             raise SurveyError(f"job {self.id!r}: product {kind!r} is recorded but {product.path} is missing")
         return path
 
+    def drop_products(self, *kinds: str) -> None:
+        """Forget *kinds* and delete their files. The record goes first, so ``job.json`` never names a file that is
+        gone or half rewritten."""
+        with self._lock:
+            dropped = [p for k in kinds if (p := self.sidecar.products.pop(k, None)) is not None]
+            self.save()
+        for product in dropped:
+            self.path(product.path).unlink(missing_ok=True)
+
     # ── diagnostics ──
     def warn(self, message: str) -> None:
         with self._lock:

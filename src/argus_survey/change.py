@@ -29,6 +29,7 @@ from argus_survey import rasters
 from argus_survey.jobs import Job
 from argus_survey.models import SIDECAR_NAME, ChangeReport, GridSpec, SurveyError
 from argus_survey.qa import raster_srs
+from argus_survey.surfaces import surface_grid
 from argus_survey.tools import run
 from argus_survey.vectors import read_polygons, write_zones
 from argus_survey.volume import difference_volumes
@@ -81,7 +82,7 @@ def change(
         )
     if job.sidecar.surfaces is None or against.sidecar.surfaces is None:
         raise SurveyError("both jobs need surfaces")
-    ga, gb = job.sidecar.surfaces.grid, against.sidecar.surfaces.grid
+    ga, gb = surface_grid(job, surface), surface_grid(against, surface)
     if not grid_mod.aligned(ga, gb):
         raise SurveyError(
             f"the epochs' grids don't align ({ga.res} m at {ga.origin_x}, {ga.origin_y} vs {gb.res} m at "

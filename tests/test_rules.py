@@ -129,8 +129,10 @@ def workflow_files(root: Path) -> list[Path]:
 
 
 def bare(workflow: str) -> str:
-    """*workflow* with quotes taken off single-word keys and values: to YAML `"write"`, `'write'` and `write` are one."""
-    return re.sub(r"""(["'])([\w-]+)\1(?=[ \t]*(?:[:,}\]#]|$))""", r"\2", workflow, flags=re.M)
+    """*workflow* with quotes taken off single-word keys and values, and blanks off a key's end: to YAML `"write"`,
+    `'write'` and `write` are one, and so are `contents : write` and `contents: write`."""
+    text = re.sub(r"""(["'])([\w-]+)\1(?=[ \t]*(?:[:,}\]#]|$))""", r"\2", workflow, flags=re.M)
+    return re.sub(r"^([ \t]*(?:- +)?[\w-]+)[ \t]+:(?=\s|$)", r"\1:", text, flags=re.M)
 
 
 def top_level_permission_problems(text: str) -> list[str]:
@@ -141,14 +143,15 @@ def top_level_permission_problems(text: str) -> list[str]:
     """
     # a comment may sit at any column, column 0 included, without ending the block it is in
     text = re.sub(r"^[ \t]*#[^\n]*(?:\n|\Z)", "", bare(text), flags=re.M)
-    top = re.search(r"^permissions:[ \t]*([^#\n]*)", text, re.M)
+    # the value: the rest of the line, and the indented or blank lines after it
+    top = re.search(r"^permissions:([^\n]*\n?(?:[ \t]+[^\n]*\n?|[ \t]*\n)*)", text, re.M)
     if not top:
         return ["no top-level permissions block"]
-    inline = top.group(1).strip()
-    if inline:
-        return [] if inline in {"{}", "{ }"} else [f"top-level permissions: {inline}"]
-    scopes = re.match(r"(?:[ \t]+[^\n]*\n?|[ \t]*\n)*", text[top.end() + 1 :]).group(0)
-    return [f"top-level {s}: write" for s in re.findall(r"^[ \t]+([\w-]+):\s*write\b", scopes, re.M)]
+    value = re.sub(r"(?:^|(?<=\s))#[^\n]*", "", top.group(1), flags=re.M).strip()
+    scopes = re.findall(r"([\w-]+)\s*:\s*([\w-]+)", value)  # a block map and a `{...}` flow map alike
+    if not scopes and value and not re.fullmatch(r"\{\s*\}?", value):
+        return [f"top-level permissions: {value}"]  # `write-all`, `read-all`, or nothing this can read
+    return [f"top-level {scope}: write" for scope, access in scopes if access == "write"]
 
 
 def test_workflows_declare_least_privilege_permissions() -> None:
@@ -295,7 +298,7 @@ USES = re.compile(r"""^\s*(?:-\s*)?uses:\s*["']?([^\s#./"'][^\s#@"']*)@([^\s#"']
 
 
 def unpinned_actions(workflow: str) -> list[str]:
-    return [f"{action}@{ref}" for action, ref in USES.findall(workflow) if not re.fullmatch(r"[0-9a-f]{40}", ref)]
+    return [f"{action}@{ref}" for action, ref in USES.findall(bare(workflow)) if not re.fullmatch(r"[0-9a-f]{40}", ref)]
 
 
 def action_files() -> list[Path]:
@@ -520,3 +523,43 @@ def test_a_quoted_skip_existing_is_still_set(value: str) -> None:
     step = "      - uses: pypa/gh-action-pypi-publish@abc\n        with:\n          skip-existing: "
     assert pypi_publish_without_skip_existing(f"{step}{value}\n") == 0
     assert pypi_publish_without_skip_existing(f"{step}{value.replace('true', 'false')}\n") == 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{contents: read}",
+        "{ contents: read }  # why",
+        '{contents: "read", packages: none}',
+        "{\n  contents: read,\n}",
+        "{  }",
+        "\n  {contents: read}",
+    ],
+)
+def test_a_flow_map_that_only_reads_is_least_privilege(value: str) -> None:
+    assert top_level_permission_problems(f"permissions: {value}\njobs: {{}}\n") == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{contents: write}",
+        "{ packages: read, 'contents': \"write\" }  # why",
+        "{contents : write}",
+        "{\n  packages: read,\n  contents: write\n}",
+        "\n  {contents: write}",
+        "\n  contents : write",
+        "\n  contents : 'write'",
+        '\n  "contents" : "write"  # why',
+    ],
+)
+def test_a_write_scope_is_seen_however_the_map_is_written(value: str) -> None:
+    text = f"permissions: {value}\njobs: {{}}\n"
+    assert top_level_permission_problems(text) == ["top-level contents: write"]
+    assert top_level_permission_problems(text.replace("permissions:", "permissions :")) == ["top-level contents: write"]
+
+
+def test_the_action_guards_read_a_blank_before_the_colon() -> None:
+    """`uses : x` is `uses: x` to YAML, so a step written that way is still checked."""
+    assert unpinned_actions("      - uses : actions/checkout@v4\n") == ["actions/checkout@v4"]
+    assert pypi_publish_without_skip_existing("      - uses : pypa/gh-action-pypi-publish@abc\n") == 1

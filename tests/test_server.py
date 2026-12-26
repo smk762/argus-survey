@@ -541,3 +541,65 @@ def test_run_passes_force_to_ingest(roots, monkeypatch: pytest.MonkeyPatch) -> N
         r = c.post("/jobs/j1/run", json={"inputs": ["site/a.laz"], "force": force})
         assert r.status_code == 200 and "stop after ingest" in r.text
     assert seen == [True, False]
+
+
+def test_a_change_holds_the_job_it_compares_against(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """A step on the other epoch would rewrite its rasters while the change reads them."""
+    import threading
+
+    from argus_survey import change as change_mod
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+
+    for name in ("base", "later", "latest"):
+        JobStore(roots[1]).open(name, create=True)
+    started, release = threading.Event(), threading.Event()
+
+    def slow(job, *_a, **_kw):  # type: ignore[no-untyped-def]
+        if not started.is_set():
+            started.set()
+            assert release.wait(10)
+        return {"ok": True}
+
+    monkeypatch.setattr(change_mod, "change", slow)
+    monkeypatch.setattr(qa_mod, "qa", slow)
+    c = client(roots, True)
+
+    def while_running(step: str, job: str, body: dict, check) -> None:  # type: ignore[no-untyped-def]
+        started.clear()
+        release.clear()
+        t = threading.Thread(target=lambda: c.post(f"/jobs/{job}/{step}", json=body))
+        t.start()
+        try:
+            assert started.wait(10)
+            check()
+        finally:
+            release.set()
+            t.join(10)
+
+    def during_change() -> None:
+        refused = c.post("/jobs/base/qa", json={})
+        assert refused.status_code == 409 and "being compared" in refused.json()["detail"]
+        assert c.post("/jobs/latest/change", json={"against": "base"}).status_code == 200  # a shared baseline
+        assert c.post("/jobs/base/qa", json={}).status_code == 409  # the first change still holds it
+
+    def during_qa() -> None:
+        refused = c.post("/jobs/later/change", json={"against": "base"})
+        assert refused.status_code == 409 and "'base' is already processing" in refused.json()["detail"]
+
+    while_running("change", "later", {"against": "base"}, during_change)
+    while_running("qa", "base", {}, during_qa)
+    for name in ("base", "later", "latest"):  # every job is free again
+        assert c.post(f"/jobs/{name}/qa", json={}).status_code == 200
+
+
+def test_a_root_used_as_a_key_is_redacted_too(roots) -> None:  # type: ignore[no-untyped-def]
+    from argus_survey.jobs import JobStore
+
+    data, jobs = roots
+    job = JobStore(jobs).open("j1", create=True)
+    (job.dir / "a.txt").write_text("a product")
+    job.add_product("thing", "a.txt", step="t", sources={str(data / "site" / "a.laz"): {"points": 1}})
+    r = client(roots, False).get("/jobs/j1")
+    assert str(data) not in r.text
+    assert r.json()["products"]["thing"]["meta"]["sources"] == {"$SURVEY_DATA_DIR/site/a.laz": {"points": 1}}

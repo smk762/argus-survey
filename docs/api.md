@@ -74,7 +74,9 @@ Clients never send filesystem paths:
 
 Drawn geometry is saved in the job directory under a content hash, so the recorded argv keeps pointing at
 the exact geometry used. Steps other than `ingest` and `run` need the job to exist (`404`). Only one step
-runs per job at a time: a second `POST` while one is running gets `409`. An unknown step is `404`.
+runs per job at a time: a second `POST` while one is running gets `409`. A `change` also holds the job it compares
+`against`: a step on that job gets `409` until the change ends, and so does a change against a job that is running a
+step (several changes may share one baseline). An unknown step is `404`.
 
 ## Server-Sent Events
 

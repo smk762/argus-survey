@@ -70,15 +70,67 @@ def test_only_a_commit_on_dev_or_main_is_released(tmp_path: Path) -> None:
     assert "::error::v9.9.9 is on neither dev nor main" in done.stdout
 
 
+def workflow_jobs(text: str) -> dict[str, str]:
+    """Each job of a workflow and its body. Fails on a line where a job should start that it can't read, so no job
+    is ever folded into the one before it and left unchecked."""
+    found = re.search(r"^jobs[ \t]*:[ \t]*(?:#[^\n]*)?\n((?:[ \t]+[^\n]*\n?|[ \t]*\n|#[^\n]*\n?)*)", text, re.M)
+    assert found, "no `jobs:` block"
+    first = re.search(r"^( +)[^\s#]", found.group(1), re.M)
+    assert first, "`jobs:` has no jobs"
+    jobs: dict[str, str] = {}
+    name = ""
+    for line in found.group(1).splitlines(keepends=True):
+        if re.match(rf"{first.group(1)}[^\s#]", line):
+            header = re.fullmatch(r"""\s+(["']?)([\w-]+)\1[ \t]*:[ \t]*(?:#.*)?\n?""", line)
+            assert header, f"can't read the job header {line!r}"
+            name = header.group(2)
+            assert name not in jobs, f"job {name!r} appears twice"
+            jobs[name] = ""
+        elif name:
+            jobs[name] += line
+    return jobs
+
+
+def job_needs(body: str) -> set[str]:
+    """The jobs named by a job's own `needs:`: one name, a `[...]` list or a block list."""
+    key = min((len(m) for m in re.findall(r"^( +)[^\s#]", body, re.M)), default=0)  # the job's own keys' indent
+    found = re.search(
+        rf"^ {{{key}}}needs[ \t]*:((?:[^\n]*\n?)(?:(?: {{{key + 1},}}| {{{key}}}-)[^\n]*\n?|\s*\n)*)", body, re.M
+    )
+    if not found:
+        return set()
+    return set(re.findall(r"[\w-]*\w[\w-]*", re.sub(r"(?:^|(?<=\s))#[^\n]*", "", found.group(1), flags=re.M)))
+
+
+@pytest.mark.parametrize("header", ["publish:", "publish:  # to PyPI", '"publish":', "'publish' :"])
+@pytest.mark.parametrize(
+    ("needs", "names"),
+    [
+        ("", set()),
+        ("    needs: build\n", {"build"}),
+        ('    needs: "build"  # first\n', {"build"}),
+        ("    needs: [build, test-install]  # both\n", {"build", "test-install"}),
+        ("    needs:\n      - build\n      # and\n      - 'test-install'\n", {"build", "test-install"}),
+        ("    needs:\n    - build\n", {"build"}),
+        ("    steps:\n      - run: |\n          needs: build\n", set()),
+    ],
+)
+def test_no_release_job_is_lost_to_its_spelling(header: str, needs: str, names: set[str]) -> None:
+    text = f"on: push\njobs:\n  build:\n    needs: other\n# why\n  {header}\n    runs-on: x\n{needs}    if: always()\n"
+    jobs = workflow_jobs(text)
+    assert list(jobs) == ["build", "publish"]
+    assert job_needs(jobs["build"]) == {"other"} and job_needs(jobs["publish"]) == names
+
+
+def test_a_job_header_the_guard_cannot_read_fails_it() -> None:
+    with pytest.raises(AssertionError, match="can't read the job header"):
+        workflow_jobs("jobs:\n  build:\n    needs: x\n  publish: {runs-on: x}\n")
+
+
 def test_every_release_job_waits_for_the_build() -> None:
     """The tag check is in `build`, first: a job that didn't need it could publish from an unreviewed commit."""
-    jobs = RELEASE.read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
-    parts = re.split(r"^  ([\w-]+):\n", jobs, flags=re.M)[1:]
-    bodies = dict(zip(parts[::2], parts[1::2], strict=True))
-    needs = {}
-    for name, body in bodies.items():
-        found = re.search(r"^    needs:\s*\[?([^\]\n]*)", body, re.M)
-        needs[name] = {n.strip() for n in found.group(1).split(",")} if found else set()
+    bodies = workflow_jobs(RELEASE.read_text(encoding="utf-8"))
+    needs = {name: job_needs(body) for name, body in bodies.items()}
     waits = {"build"}
     while more := {n for n, on in needs.items() if on & waits} - waits:
         waits |= more

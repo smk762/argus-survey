@@ -7,7 +7,7 @@ import math
 import pytest
 
 from argus_survey.ingest import detect_source_type, geoid_grids, merge_stats, parse_stats
-from argus_survey.models import DimStats, TransformOp
+from argus_survey.models import DimStats, SurveyError, TransformOp
 
 
 def test_parse_stats_with_counts() -> None:
@@ -88,3 +88,60 @@ def test_reset_forgets_every_step_including_ingest(tmp_path) -> None:  # type: i
     _reset(job)
     assert job.sidecar.steps_done == [] and job.sidecar.products == {}
     assert not (job.dir / "points.copc.laz").exists()
+
+
+def test_reset_keeps_no_result_of_the_previous_dataset(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Later steps read these as current: ground's density area, change's LoD, the report's sections."""
+    from argus_survey.ingest import KEPT_BY_RESET, _reset
+    from argus_survey.jobs import JobStore
+    from argus_survey.models import CommandRecord, GridSpec, JobSidecar, SurfacesReport
+
+    job = JobStore(tmp_path).open("x", create=True)
+    grid = GridSpec(origin_x=0, origin_y=0, res=1, width=1, height=1)
+    job.sidecar.surfaces = SurfacesReport(grid=grid)
+    job.sidecar.timings = {"qa": 1.0}
+    derived = ("qa", "ground", "contours", "change", "accuracy", "volumes", "changes", "profiles", "exports")
+    for field in derived:  # stand-ins: _reset must clear the field whatever it holds
+        setattr(job.sidecar, field, ["old"] if isinstance(getattr(job.sidecar, field), list) else "old")
+    command = CommandRecord.model_construct(step="qa")
+    job.sidecar.commands = [command]
+    created, job.save = job.sidecar.created_at, lambda: None  # type: ignore[method-assign]
+    _reset(job)
+    blank = JobSidecar(job_id="x", package_version="t")
+    left = [f for f in JobSidecar.model_fields.keys() - KEPT_BY_RESET if getattr(job.sidecar, f) != getattr(blank, f)]
+    assert left == []
+    assert job.id == "x" and job.sidecar.created_at == created and job.sidecar.commands == [command]
+
+
+@pytest.mark.parametrize("role", ["input", "directory", "link", "crop"])
+def test_a_forced_ingest_refuses_the_jobs_own_products(tmp_path, role: str) -> None:  # type: ignore[no-untyped-def]
+    """--force deletes the products before it reads the inputs: the cloud being re-projected would be lost."""
+    from argus_survey.ingest import ingest
+    from argus_survey.jobs import JobStore
+    from argus_survey.models import IngestRecord
+
+    job = JobStore(tmp_path / "jobs").open("x", create=True)
+    for kind, name in (("copc", "points.copc.laz"), ("boundary", "boundary.gpkg")):
+        job.path(name).write_bytes(kind.encode())
+        job.add_product(kind, name, step="t")
+    job.sidecar.ingest = IngestRecord.model_construct()
+    copc, other, link = job.path("points.copc.laz"), tmp_path / "raw.laz", tmp_path / "link.laz"
+    other.write_bytes(b"raw")
+    link.symlink_to(copc)
+    inputs = {"input": [other, copc], "directory": [job.dir], "link": [link], "crop": [other]}[role]
+    with pytest.raises(SurveyError, match="own output"):
+        ingest(job, inputs, crop=job.path("boundary.gpkg") if role == "crop" else None, force=True)
+    assert copc.read_bytes() == b"copc" and job.path("boundary.gpkg").is_file()
+    assert set(job.sidecar.products) == {"copc", "boundary"} and job.sidecar.ingest is not None
+
+
+def test_an_ingest_never_overwrites_an_input_named_like_its_copc(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from argus_survey.ingest import ingest
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(tmp_path).open("x", create=True)  # --out DIR, where DIR already holds the cloud
+    cloud = job.path("points.copc.laz")
+    cloud.write_bytes(b"raw")
+    with pytest.raises(SurveyError, match="own output"):
+        ingest(job, [cloud])
+    assert cloud.read_bytes() == b"raw"

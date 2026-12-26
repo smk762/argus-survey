@@ -47,6 +47,19 @@ All notable changes to this project are documented here. The format follows
   never ahead of `dev`, no `main`-only commit on a branch), and runs them again when a PR is retargeted.
 
 ### Fixed
+- **Volumes, cut/fill and change use the grid their raster was built on.** After `surfaces` was re-run for only some
+  surfaces at another `--res`, they read the older raster with the new run's grid, which could give a volume of the
+  wrong area with no error. **Volumes and changes worked out after such a re-run should be run again.** A surfaces run
+  that fails part-way now leaves no product for the rasters it was rebuilding, instead of a new raster under the old
+  record.
+- **`ingest --force` forgets every result of the previous dataset.** QA, ground, surfaces, contours, volumes, changes,
+  accuracy, profiles and timings stayed in `job.json` and were read as current (ground's density area, the LoD from
+  accuracy, the report). The command log is kept.
+- **`ingest` refuses an input or crop file that it would delete or overwrite** (the job's own products on `--force`,
+  or a file at the job's `points.copc.laz`); re-projecting a job from its own COPC used to lose the cloud.
+- **API:** a `change` holds the job it compares `against`, so a step there gets a `409` instead of rewriting the rasters
+  being read; a change against a job that is running a step gets one too. Host roots are also redacted where a
+  path is a JSON key.
 - **A job ingested from a lon/lat cloud opens again.** The source CRS's `unit_factor` (metres per unit) was NaN for
   degrees, which `job.json` stores as `null` and the next command refused as invalid. It is now `null` in the model
   too, so jobs already written that way open as well.
