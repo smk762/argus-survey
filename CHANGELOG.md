@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **The image honours `SURVEY_DATA_DIR` and `SURVEY_JOBS_DIR` again.** It set the renamed `ARGUS_SURVEY_DATA_DIR` and
+  `ARGUS_SURVEY_JOBS_DIR` itself, which win over the old names, so `docker run -e SURVEY_JOBS_DIR=/mnt/jobs` was
+  ignored (with only a log line) and jobs were written inside the container. The image now sets
+  `ARGUS_SURVEY_DEFAULT_DATA_DIR` and `ARGUS_SURVEY_DEFAULT_JOBS_DIR`, which any value you give wins over.
+
 ## [0.5.0] - 2026-12-26
 
 ### Changed
@@ -51,9 +57,11 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - **Volumes, cut/fill and change use the grid their raster was built on.** After `surfaces` was re-run for only some
   surfaces at another `--res`, they read the older raster with the new run's grid, which could give a volume of the
-  wrong area with no error. **Volumes and changes worked out after such a re-run should be run again.** A surfaces run
-  that fails part-way now leaves no product for the rasters it was rebuilding, instead of a new raster under the old
-  record.
+  wrong area with no error. **Volumes, cut/fills and changes worked out after such a re-run should be run again.** A
+  new change replaces the old one, but a new volume or cut/fill is added beside it: the wrong figures stay in
+  `job.json` and are still listed, first, in `report.html`. For a report without them, redo the job from
+  `ingest --force` or in a new job. A surfaces run that fails part-way now leaves no product for the rasters it was
+  rebuilding, instead of a new raster under the old record.
 - **`ingest --force` forgets every result of the previous dataset.** QA, ground, surfaces, contours, volumes, changes,
   accuracy, profiles and timings stayed in `job.json` and were read as current (ground's density area, the LoD from
   accuracy, the report). The command log is kept.

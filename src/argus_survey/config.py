@@ -14,6 +14,7 @@ from pathlib import Path
 
 from argus_cortex.settings import Setting
 
+from argus_survey import declared
 from argus_survey.declared import ALLOW_PROCESS, CORS_ORIGINS, DATA_DIR, JOBS_DIR
 from argus_survey.models import SurveyError
 
@@ -35,20 +36,23 @@ _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _MAX_RESOLVE_PASSES = 40
 
 
-def _env_path(setting: Setting, default: str, override: str | os.PathLike[str] | None = None) -> Path:
+def _env_path(
+    setting: Setting, image_default: Setting, default: str, override: str | os.PathLike[str] | None = None
+) -> Path:
+    """*override*, else the setting under its name or an old one, else the image's default, else *default*."""
     if override is not None:
         return Path(override).expanduser()
-    return Path(setting.get() or default).expanduser()
+    return Path(setting.get() or image_default.get() or default).expanduser()
 
 
 def data_dir(override: str | os.PathLike[str] | None = None) -> Path:
     """The only root under which the API may name an input (point cloud, polygon, check points, design)."""
-    return _env_path(DATA_DIR, DEFAULT_DATA_DIR, override)
+    return _env_path(DATA_DIR, declared.DEFAULT_DATA_DIR, DEFAULT_DATA_DIR, override)
 
 
 def jobs_dir(override: str | os.PathLike[str] | None = None) -> Path:
     """Where ``<job_id>/job.json`` and every product live."""
-    return _env_path(JOBS_DIR, DEFAULT_JOBS_DIR, override)
+    return _env_path(JOBS_DIR, declared.DEFAULT_JOBS_DIR, DEFAULT_JOBS_DIR, override)
 
 
 def cors_origins(override: list[str] | None = None) -> list[str]:

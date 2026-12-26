@@ -16,7 +16,7 @@ from argus_cortex.settings import Setting, service_env
 _COMPOSE = "Compose host"
 _SERVER = "Server"
 _SAFETY = "Safety posture"
-_STORAGE = "Storage (container paths; the image sets these, compose mounts onto them)"
+_STORAGE = "Storage (container paths; the image sets their defaults, compose mounts onto them)"
 _TUNING = "Tuning"
 
 
@@ -112,6 +112,17 @@ JOBS_DIR = _survey(
     example="/data/jobs",
     section=_STORAGE,
 )
+DEFAULT_DATA_DIR = _survey(
+    "DEFAULT_DATA_DIR",
+    "The image's own default for ARGUS_SURVEY_DATA_DIR, set in its Dockerfile so that a value you give under either\n"
+    "name wins over it. Set ARGUS_SURVEY_DATA_DIR, not this.",
+    section=_STORAGE,
+)
+DEFAULT_JOBS_DIR = _survey(
+    "DEFAULT_JOBS_DIR",
+    "The image's own default for ARGUS_SURVEY_JOBS_DIR, likewise. Set ARGUS_SURVEY_JOBS_DIR, not this.",
+    section=_STORAGE,
+)
 
 # ── Tuning ───────────────────────────────────────────────────────────
 WORKERS = _survey(
@@ -134,5 +145,7 @@ SETTINGS: tuple[Setting, ...] = (
     ALLOW_PROCESS,
     DATA_DIR,
     JOBS_DIR,
+    DEFAULT_DATA_DIR,
+    DEFAULT_JOBS_DIR,
     WORKERS,
 )
