@@ -96,8 +96,10 @@ RUN extras="$(echo "${EXTRAS}" | tr ',' '\n' | sed 's/^/--extra /')" \
     && uv sync --locked --no-editable --no-cache --python /usr/bin/python3 $extras \
     && argus-survey doctor --strict
 
-ENV SURVEY_DATA_DIR=/data/in \
-    SURVEY_JOBS_DIR=/data/jobs
+# The defaults, not ARGUS_SURVEY_DATA_DIR / _JOBS_DIR themselves: those would win over a deployment's own value
+# under the old names (`docker run -e SURVEY_JOBS_DIR=…`), and jobs would be written inside the container.
+ENV ARGUS_SURVEY_DEFAULT_DATA_DIR=/data/in \
+    ARGUS_SURVEY_DEFAULT_JOBS_DIR=/data/jobs
 
 # Run as uid 1000 (the suite convention), never root. compose.yaml overrides it with ${UID}:${GID} so files in
 # the mounts are yours; a bare `docker run` with no mounts still finds a writable job dir.

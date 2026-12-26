@@ -128,20 +128,30 @@ def workflow_files(root: Path) -> list[Path]:
     return sorted(p for p in (root / ".github" / "workflows").iterdir() if p.suffix in {".yml", ".yaml"})
 
 
+def bare(workflow: str) -> str:
+    """*workflow* with quotes taken off single-word keys and values, and blanks off a key's end: to YAML `"write"`,
+    `'write'` and `write` are one, and so are `contents : write` and `contents: write`."""
+    text = re.sub(r"""(["'])([\w-]+)\1(?=[ \t]*(?:[:,}\]#]|$))""", r"\2", workflow, flags=re.M)
+    return re.sub(r"^([ \t]*(?:- +)?[\w-]+)[ \t]+:(?=\s|$)", r"\1:", text, flags=re.M)
+
+
 def top_level_permission_problems(text: str) -> list[str]:
     """Why a workflow's top-level `permissions:` isn't least privilege: missing, `*-all`, or any write scope.
 
     Without the block the token gets the repository default, which can be read-write; a job that needs a write
     scope (an OIDC token, packages, contents) asks for it in its own `permissions:`.
     """
-    top = re.search(r"^permissions:[ \t]*([^#\n]*)", text, re.M)
+    # a comment may sit at any column, column 0 included, without ending the block it is in
+    text = re.sub(r"^[ \t]*#[^\n]*(?:\n|\Z)", "", bare(text), flags=re.M)
+    # the value: the rest of the line, and the indented or blank lines after it
+    top = re.search(r"^permissions:([^\n]*\n?(?:[ \t]+[^\n]*\n?|[ \t]*\n)*)", text, re.M)
     if not top:
         return ["no top-level permissions block"]
-    inline = top.group(1).strip()
-    if inline:
-        return [] if inline in {"{}", "{ }"} else [f"top-level permissions: {inline}"]
-    scopes = re.match(r"(?:[ \t]+[^\n]*\n?|[ \t]*\n)*", text[top.end() + 1 :]).group(0)
-    return [f"top-level {s}: write" for s in re.findall(r"^[ \t]+([\w-]+):\s*write\b", scopes, re.M)]
+    value = re.sub(r"(?:^|(?<=\s))#[^\n]*", "", top.group(1), flags=re.M).strip()
+    scopes = re.findall(r"([\w-]+)\s*:\s*([\w-]+)", value)  # a block map and a `{...}` flow map alike
+    if not scopes and value and not re.fullmatch(r"\{\s*\}?", value):
+        return [f"top-level permissions: {value}"]  # `write-all`, `read-all`, or nothing this can read
+    return [f"top-level {scope}: write" for scope, access in scopes if access == "write"]
 
 
 def test_workflows_declare_least_privilege_permissions() -> None:
@@ -167,17 +177,41 @@ def test_the_permissions_guard_reads_every_workflow_and_its_scopes(tmp_path: Pat
     assert top_level_permission_problems(two) == ["top-level id-token: write", "top-level packages: write"]
 
 
+def step_inputs(step: str) -> str:
+    """The body of *step*'s `with:` mapping: the lines indented past its `with:` key, or a `with: {…}` flow map.
+
+    A key of the same name under `env:` or any other sibling is not an input: the action never sees it."""
+    lines = step.splitlines()
+    for i, line in enumerate(lines):
+        flow = re.match(r"^[ \t]*(?:- )?with:[ \t]*\{([^}]*)\}", line)
+        if flow:
+            return "\n".join(f" {pair.strip()}" for pair in flow.group(1).split(","))
+        key = re.match(r"^([ \t]*(?:- )?)with:[ \t]*(?:#.*)?$", line)
+        if not key:
+            continue
+        body = []
+        for child in lines[i + 1 :]:
+            if not child.strip() or child.lstrip().startswith("#"):
+                continue
+            if len(child) - len(child.lstrip()) <= len(key.group(1)):
+                break  # the mapping ended
+            body.append(child)
+        return "\n".join(body)
+    return ""
+
+
 def pypi_publish_without_skip_existing(text: str) -> int:
     """How many `pypa/gh-action-pypi-publish` steps lack `skip-existing: true` in their `with:` block.
 
     A step is a whole list item, `- ` plus its more-indented (or blank) continuation lines, so `uses:` counts
     wherever it falls among the step's keys, not only as the first."""
     bad = 0
+    text = bare(text)
     for step in re.finditer(r"^([ \t]*)- [^\n]*(?:\n(?:\1[ \t]+[^\n]*|[ \t]*(?=\n)))*", text, re.M):
         block = step.group(0)
         if not re.search(r"^[ \t]*(?:- )?uses:\s*['\"]?pypa/gh-action-pypi-publish@", block, re.M):
             continue
-        if not re.search(r"^\s+skip-existing:\s*true\b", block, re.M):
+        if not re.search(r"^\s+skip-existing:\s*true\b", step_inputs(block), re.M):
             bad += 1
     return bad
 
@@ -201,6 +235,23 @@ def test_a_rerun_release_can_get_past_pypi() -> None:
         "      - name: Other\n        with:\n          skip-existing: true\n"
     )
     assert pypi_publish_without_skip_existing(split) == 1
+
+
+def test_skip_existing_counts_only_as_an_input_of_the_step() -> None:
+    """`skip-existing: true` anywhere else in the step (under `env:`, say) is ignored by the action."""
+    publish = "      - name: Publish\n        uses: pypa/gh-action-pypi-publish@abc\n"
+    under_env = publish + "        env:\n          skip-existing: true\n      - run: echo\n"
+    assert pypi_publish_without_skip_existing(under_env) == 1
+    env_then_with = publish + "        env:\n          skip-existing: true\n        with:\n          verbose: true\n"
+    assert pypi_publish_without_skip_existing(env_then_with) == 1
+    after_with = publish + "        with:\n          verbose: true\n        skip-existing: true\n"
+    assert pypi_publish_without_skip_existing(after_with) == 1  # a sibling of `with:`, not inside it
+    with_first = "      - with:\n          skip-existing: true\n        uses: pypa/gh-action-pypi-publish@abc\n"
+    assert pypi_publish_without_skip_existing(with_first) == 0
+    commented = publish + "        with:\n          # why\n          skip-existing: true  # a re-run\n"
+    assert pypi_publish_without_skip_existing(commented) == 0
+    assert pypi_publish_without_skip_existing(publish + "        with: {verbose: true, skip-existing: true}\n") == 0
+    assert pypi_publish_without_skip_existing(publish + "        with: {verbose: true}\n") == 1
 
 
 def final_user(dockerfile: str) -> str | None:
@@ -247,7 +298,7 @@ USES = re.compile(r"""^\s*(?:-\s*)?uses:\s*["']?([^\s#./"'][^\s#@"']*)@([^\s#"']
 
 
 def unpinned_actions(workflow: str) -> list[str]:
-    return [f"{action}@{ref}" for action, ref in USES.findall(workflow) if not re.fullmatch(r"[0-9a-f]{40}", ref)]
+    return [f"{action}@{ref}" for action, ref in USES.findall(bare(workflow)) if not re.fullmatch(r"[0-9a-f]{40}", ref)]
 
 
 def action_files() -> list[Path]:
@@ -286,25 +337,36 @@ def test_the_pin_guard_sees_tags_and_branches() -> None:
 
 
 def cooldown_days(entry: str) -> int | None:
-    """``default-days`` inside *entry*'s ``cooldown:`` block, whichever of the block's keys comes first."""
+    """``default-days`` inside *entry*'s ``cooldown:`` block, whichever of the block's keys comes first.
+
+    The block may be a flow mapping on the key's own line (``cooldown: {default-days: 7}``)."""
     lines = entry.splitlines()
     for i, line in enumerate(lines):
+        flow = re.match(r"^[ \t-]*cooldown:[ \t]*\{([^}]*)\}", line)
+        if flow:
+            days = re.search(r"""(?:^|,)\s*["']?default-days["']?\s*:\s*(\d+)\s*(?:,|$)""", flow.group(1))
+            return int(days.group(1)) if days else None
         key = re.match(r"^([ \t-]*)cooldown:[ \t]*(?:#.*)?$", line)
         if not key:
             continue
+        own = None  # the column of the block's own keys: a `default-days` deeper than that belongs to another key
         for child in lines[i + 1 :]:
             if not child.strip() or child.lstrip().startswith("#"):
                 continue
-            if len(child) - len(child.lstrip()) <= len(key.group(1)):
+            column = len(child) - len(child.lstrip())
+            if column <= len(key.group(1)):
                 break  # the block ended
-            days = re.match(r"^\s*default-days:\s*(\d+)", child)
-            if days:
+            own = column if own is None else own
+            # the whole value: `7.5` or `30d` is not a number of days, and Dependabot refuses the file
+            days = re.match(r"^\s*default-days:\s*(\d+)\s*(?:#.*)?$", child)
+            if days and column == own:
                 return int(days.group(1))
     return None
 
 
 def dependabot_without_cooldown(text: str) -> list[str]:
     """The `updates:` entries without a cooldown of 7+ days, by ecosystem. An entry may start with any key."""
+    text = text.replace("\r\n", "\n")  # `$` and `^` anchor on \n only: a CRLF file would show no `updates:` at all
     top = re.search(r"^updates:[ \t]*(?:#.*)?$", text, re.M)
     body = text[top.end() :] if top else ""
     first = re.search(r"^([ \t]*)-\s", body, re.M)
@@ -342,6 +404,7 @@ updates:
     cooldown:
       default-days: 3
 """
+    # pip has no cooldown at all; docker has one, but 3 days is under the 7-day floor
     assert dependabot_without_cooldown(text) == ["pip", "docker"]
 
 
@@ -363,6 +426,16 @@ def test_the_cooldown_guard_finds_default_days_among_other_keys() -> None:
     assert dependabot_without_cooldown(text) == ["docker"]  # docker's default-days is outside its cooldown block
 
 
+def test_the_cooldown_guard_takes_only_the_blocks_own_whole_number() -> None:
+    entry = "  - package-ecosystem: pip\n    cooldown:\n"
+    assert cooldown_days(f"{entry}      default-days: 7  # a week\n") == 7
+    for value in ("7.5", "30d", "7 days", "7-9"):
+        assert cooldown_days(f"{entry}      default-days: {value}\n") is None, value
+    nested = "      overrides:\n        default-days: 1\n"
+    assert cooldown_days(entry + nested) is None  # another key's default-days, not the cooldown's
+    assert cooldown_days(f"{entry}{nested}      default-days: 7\n") == 7
+
+
 def test_the_cooldown_guard_reads_a_cooldown_that_starts_its_entry() -> None:
     """`- cooldown:` as an entry's first key: its block is indented past the dash, not past the key's own column."""
     text = """updates:
@@ -377,6 +450,30 @@ def test_the_cooldown_guard_reads_a_cooldown_that_starts_its_entry() -> None:
     package-ecosystem: npm
 """
     assert dependabot_without_cooldown(text) == ["docker", "npm"]  # npm's default-days is a sibling, not inside
+
+
+def test_the_cooldown_guard_reads_a_file_with_crlf_line_endings() -> None:
+    text = "version: 2\nupdates:\n  - package-ecosystem: pip\n    cooldown:\n      default-days: 7\n"
+    text += "  - package-ecosystem: docker\n    cooldown:\n      default-days: 3\n"
+    assert dependabot_without_cooldown(text) == ["docker"]
+    assert dependabot_without_cooldown(text.replace("\n", "\r\n")) == ["docker"]
+
+
+def test_the_cooldown_guard_reads_a_flow_style_cooldown() -> None:
+    """`cooldown: {default-days: 7}` is the same block written on one line: not a missing cooldown."""
+    text = """updates:
+  - package-ecosystem: pip
+    cooldown: {default-days: 7}
+  - package-ecosystem: docker
+    cooldown: { semver-major-days: 30, "default-days": 14 }  # quoted key, other keys first
+  - package-ecosystem: npm
+    cooldown: {default-days: 3}
+  - package-ecosystem: cargo
+    cooldown: {semver-major-days: 30}
+  - package-ecosystem: gomod
+    cooldown: {not-default-days: 7}
+"""
+    assert dependabot_without_cooldown(text) == ["npm", "cargo", "gomod"]
 
 
 # Survey is a service: its UI is argus-sightline (docs/adr/0001-retire-the-built-in-viewer.md). The API answers with
@@ -402,3 +499,67 @@ def test_the_page_guard_sees_files_and_routes(tmp_path: Path) -> None:
     (tmp_path / "pkg" / "app.py").write_text("return HTMLResponse(page)\napp.mount('/s', StaticFiles(directory=d))\n")
     (tmp_path / "pkg" / "report.py").write_text('out = "<!doctype html>"  # a product, written to a file\n')
     assert served_pages(tmp_path) == ["pkg/static/viewer.html", "pkg/app.py: HTMLResponse", "pkg/app.py: StaticFiles"]
+
+
+@pytest.mark.parametrize(
+    "scopes",
+    [
+        '  contents: "write"\n',
+        "  contents: 'write'  # why\n",
+        '  "contents": write\n',
+        "# needed for release\n  contents: write\n",
+        "  packages: read\n# needed for release\n\n  contents: write\n",
+    ],
+)
+def test_the_permissions_guard_reads_quotes_and_comments_as_yaml_does(scopes: str) -> None:
+    """A quoted `write` grants the same scope, and a comment at column 0 doesn't end the mapping it sits in."""
+    assert top_level_permission_problems(f"permissions:\n{scopes}jobs: {{}}\n") == ["top-level contents: write"]
+    assert top_level_permission_problems(f"permissions:\n{scopes.replace('write', 'read')}jobs: {{}}\n") == []
+
+
+@pytest.mark.parametrize("value", ["true", '"true"', "'true'", '"true"  # a re-run'])
+def test_a_quoted_skip_existing_is_still_set(value: str) -> None:
+    """An action's inputs are strings: `skip-existing: "true"` is the same input as a bare `true`."""
+    step = "      - uses: pypa/gh-action-pypi-publish@abc\n        with:\n          skip-existing: "
+    assert pypi_publish_without_skip_existing(f"{step}{value}\n") == 0
+    assert pypi_publish_without_skip_existing(f"{step}{value.replace('true', 'false')}\n") == 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{contents: read}",
+        "{ contents: read }  # why",
+        '{contents: "read", packages: none}',
+        "{\n  contents: read,\n}",
+        "{  }",
+        "\n  {contents: read}",
+    ],
+)
+def test_a_flow_map_that_only_reads_is_least_privilege(value: str) -> None:
+    assert top_level_permission_problems(f"permissions: {value}\njobs: {{}}\n") == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{contents: write}",
+        "{ packages: read, 'contents': \"write\" }  # why",
+        "{contents : write}",
+        "{\n  packages: read,\n  contents: write\n}",
+        "\n  {contents: write}",
+        "\n  contents : write",
+        "\n  contents : 'write'",
+        '\n  "contents" : "write"  # why',
+    ],
+)
+def test_a_write_scope_is_seen_however_the_map_is_written(value: str) -> None:
+    text = f"permissions: {value}\njobs: {{}}\n"
+    assert top_level_permission_problems(text) == ["top-level contents: write"]
+    assert top_level_permission_problems(text.replace("permissions:", "permissions :")) == ["top-level contents: write"]
+
+
+def test_the_action_guards_read_a_blank_before_the_colon() -> None:
+    """`uses : x` is `uses: x` to YAML, so a step written that way is still checked."""
+    assert unpinned_actions("      - uses : actions/checkout@v4\n") == ["actions/checkout@v4"]
+    assert pypi_publish_without_skip_existing("      - uses : pypa/gh-action-pypi-publish@abc\n") == 1

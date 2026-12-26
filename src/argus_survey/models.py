@@ -23,6 +23,7 @@ SIDECAR_NAME = "job.json"
 # work; anything finer only asks the workers for unbounded rasters or contour levels. The CLI uses the same limits.
 MIN_RES_M = 0.01
 MIN_INTERVAL_M = 0.01
+GroundMethod = Literal["smrf", "csf"]  # ground.ground's filters; requests and the recorded report share it
 DsmMethod = Literal["idw", "max"]  # surfaces.surfaces' choices
 ChmMethod = Literal["max", "radius"]
 
@@ -130,7 +131,7 @@ class CrsRef(_Model):
     epsg: int | None = None
     kind: str  # PROJJSON type: ProjectedCRS, GeographicCRS, VerticalCRS, …
     units: str = "metre"
-    unit_factor: float = 1.0  # metres per unit
+    unit_factor: float | None = 1.0  # metres per unit; null when the unit is not a length (degrees, unity)
     north_first: bool = False  # authority axis order is (north, east) / (lat, lon)
 
 
@@ -403,7 +404,7 @@ class QaReport(_Model):
 
 
 class GroundReport(_Model):
-    method: Literal["smrf", "csf"]
+    method: GroundMethod
     preset: str | None = None  # named parameter set (e.g. "stockpile"), already merged into params
     params: dict[str, Any]
     outlier_params: dict[str, Any]
@@ -462,18 +463,18 @@ class ZoneVolume(_Model):
     """
 
     name: str
-    area_m2: float  # polygon area as covered by the grid (fractional cells)
-    above_m3: float  # upper above lower: stockpile volume / fill needed / gain
-    below_m3: float  # upper below lower: hollow under base / cut needed / loss
+    area_m2: float = Field(ge=0)  # polygon area as covered by the grid (fractional cells)
+    above_m3: float = Field(ge=0)  # upper above lower: stockpile volume / fill needed / gain
+    below_m3: float = Field(ge=0)  # upper below lower: hollow under base / cut needed / loss
     net_m3: float  # above - below
-    area_above_m2: float
-    area_below_m2: float
+    area_above_m2: float = Field(ge=0)
+    area_below_m2: float = Field(ge=0)
     void_percent: float  # of the polygon's area with no value in either surface
     base: str  # description of the lower surface
     # the same quantities at ground (grid / combined scale factor², see ScaleFactors), when known
-    ground_area_m2: float | None = None
-    ground_above_m3: float | None = None
-    ground_below_m3: float | None = None
+    ground_area_m2: float | None = Field(default=None, ge=0)
+    ground_above_m3: float | None = Field(default=None, ge=0)
+    ground_below_m3: float | None = Field(default=None, ge=0)
     ground_net_m3: float | None = None
     base_fit_rms_m: float | None = None  # plane bases: RMS of boundary heights about the fitted plane
     boundary_samples: int | None = None
@@ -566,7 +567,7 @@ class ProfileReport(_Model):
     surfaces: list[str]
 
 
-# ── API request bodies (inputs are names under SURVEY_DATA_DIR) ────────────────
+# ── API request bodies (inputs are names under ARGUS_SURVEY_DATA_DIR) ────────────────
 
 
 class IngestBody(_Model):
@@ -586,7 +587,7 @@ class QaBody(_Model):
 
 
 class GroundBody(_Model):
-    method: str = "smrf"
+    method: GroundMethod = "smrf"
     preset: str | None = None  # e.g. "stockpile" (SMRF slope 1.0); params override it
     params: dict[str, float | int | bool] = Field(default_factory=dict)
     keep_classes: bool = False
@@ -666,7 +667,7 @@ class ProfileBody(_Model):
 class RunBody(IngestBody):
     res: float = Field(default=0.5, ge=MIN_RES_M, allow_inf_nan=False)
     interval: float = Field(default=0.5, ge=MIN_INTERVAL_M, allow_inf_nan=False)
-    method: str = "smrf"
+    method: GroundMethod = "smrf"
     preset: str | None = None
     fill_voids: int | None = Field(default=None, ge=1)
 
@@ -686,7 +687,7 @@ class EmptyBody(_Model):
 
 
 class HealthInfo(_Model):
-    """``GET /health``. ``read_only`` is true unless ``SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it."""
+    """``GET /health``. ``read_only`` is true unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it."""
 
     status: Literal["ok"] = "ok"
     service: Literal["argus-survey"] = "argus-survey"

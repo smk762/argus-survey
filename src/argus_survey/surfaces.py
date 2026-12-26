@@ -114,6 +114,26 @@ def _fill(job: Job, surface: Path, coverage: Path, max_distance: int) -> None:
     filled.unlink(missing_ok=True)
 
 
+def surface_grid(job: Job, kind: str) -> GridSpec:
+    """The grid the *kind* raster was built on. ``sidecar.surfaces.grid`` is the last run's, and that run may have
+    built only the other surfaces at another ``--res``; it stands in for a product that records no grid."""
+    product = job.sidecar.products.get(kind)
+    if product is not None and product.meta.get("grid"):
+        return GridSpec.model_validate(product.meta["grid"])
+    if job.sidecar.surfaces is None:
+        raise SurveyError(f"job {job.id!r} has no surfaces — run `argus-survey surfaces` first")
+    return job.sidecar.surfaces.grid
+
+
+def surface_void_percent(job: Job, kind: str) -> dict[str, float]:
+    """``{kind: void %}`` of the *kind* raster, from its product record like :func:`surface_grid`."""
+    product = job.sidecar.products.get(kind)
+    if product is not None and product.meta.get("void_percent") is not None:
+        return {kind: product.meta["void_percent"]}
+    record = job.sidecar.surfaces.surfaces.get(kind) if job.sidecar.surfaces else None
+    return {kind: record.void_percent} if record else {}
+
+
 def surfaces(
     job: Job,
     *,
@@ -156,6 +176,9 @@ def surfaces(
         lidar = ingest.source_type == "lidar"
         radius = round(res * math.sqrt(2), 6)
         jobs: list[tuple[str, Path, str, str, float | None]] = []
+        # A run that fails part-way must not leave a new raster under the old record (grid, void %, SHA256).
+        rebuilt = [kind for kind, wanted in (("dtm", dtm), ("dsm", dsm), ("chm", chm)) if wanted]
+        job.drop_products(*rebuilt, *(f"{kind}_voids" for kind in rebuilt), *(["hillshade"] if dtm else []))
 
         if dtm:
             assert classified is not None

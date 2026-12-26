@@ -1,0 +1,112 @@
+"""Which grid a surface is on after a partial or failed re-run, with the raster tools stubbed."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from argus_survey import change as change_mod
+from argus_survey import surfaces as surfaces_mod
+from argus_survey import volume as volume_mod
+from argus_survey.jobs import Job, JobStore
+from argus_survey.models import CrsRecord, IngestRecord, RasterStats, SurveyError
+from argus_survey.surfaces import surface_grid, surfaces
+
+ZONE = "POLYGON((1 1,3 1,3 3,1 3,1 1))"
+
+
+class Reached(Exception):
+    """The step got as far as cutting rasters."""
+
+
+@pytest.fixture
+def make(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    def fake_pipeline(stages, **_kw):  # type: ignore[no-untyped-def]
+        Path(stages[-1]["filename"]).write_text(f"raster at {stages[-1]['resolution']}")
+
+    def fake_mask(_job: Job, _surface: Path, _coverage: Path, out: Path) -> float:
+        out.write_text("mask")
+        return 0.02
+
+    monkeypatch.setattr(surfaces_mod, "pdal_pipeline", fake_pipeline)
+    monkeypatch.setattr(surfaces_mod, "_coverage_on", lambda job, _grid: job.path("coverage.tif"))
+    monkeypatch.setattr(surfaces_mod, "_void_mask", fake_mask)
+    monkeypatch.setattr(surfaces_mod, "run", lambda argv, **_kw: Path(argv[-1]).write_text("hillshade"))
+    stats = RasterStats.model_construct(minimum=0.0, maximum=1.0, mean=0.5, stddev=0.1)
+    monkeypatch.setattr(surfaces_mod.rasters, "stats", lambda *_a, **_kw: stats)
+
+    def job(name: str) -> Job:
+        j = JobStore(tmp_path).open(name, create=True)
+        j.sidecar.crs = CrsRecord.model_construct(name="t", definition="EPSG:7850+5711")
+        j.sidecar.ingest = IngestRecord.model_construct(source_type="lidar", output_count=10)
+        j.save = lambda: None  # type: ignore[method-assign] # the stand-in records above don't serialize
+        monkeypatch.setattr(j, "require_crs", lambda *_a, **_kw: None)
+        bounds = {"minx": 0, "miny": 0, "minz": 0, "maxx": 10, "maxy": 10, "maxz": 1}
+        for kind in ("copc", "classified"):
+            j.path(f"{kind}.laz").write_text(kind)
+            j.add_product(kind, f"{kind}.laz", step="t", bounds=bounds)
+        return j
+
+    return job
+
+
+def test_volume_and_cutfill_use_the_grid_their_raster_was_built_on(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    job = make("a")
+    surfaces(job, res=0.5, chm=False)
+    surfaces(job, res=1.0, dtm=False, chm=False)
+    assert surface_grid(job, "dtm").res == 0.5 and surface_grid(job, "dsm").res == 1.0
+    assert surfaces_mod.surface_void_percent(job, "dtm") == {"dtm": 2.0}
+
+    used = []
+
+    def cut(_src: Path, _out: Path, grid, *_a, **_kw):  # type: ignore[no-untyped-def]
+        used.append(grid.res)
+        raise Reached
+
+    monkeypatch.setattr(volume_mod.rasters, "cut_window", cut)
+    monkeypatch.setattr(volume_mod, "align_raster", lambda _job, _other, grid, out, **_kw: cut(out, out, grid))
+    monkeypatch.setattr(volume_mod, "check_raster_crs", lambda *_a, **_kw: None)
+    monkeypatch.setattr(volume_mod, "read_polygons", lambda *_a, **_kw: [("pile", ZONE)])
+    monkeypatch.setattr(volume_mod, "raster_srs", lambda _job: "EPSG:7850+5711")
+    for surface in ("dtm", "dsm"):
+        with pytest.raises(Reached):
+            volume_mod.volume(job, Path("pile.geojson"), surface=surface)
+        with pytest.raises(Reached):
+            volume_mod.cutfill(job, Path("design.tif"), surface=surface)
+    assert used == [0.5, 0.5, 1.0, 1.0]
+
+
+def test_change_compares_the_grids_of_the_rasters_it_reads(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    later, earlier = make("later"), make("earlier")
+    surfaces(later, res=0.5, chm=False)
+    surfaces(earlier, res=0.5, chm=False)
+    surfaces(later, res=1.0, dtm=False, chm=False)
+    monkeypatch.setattr(change_mod.crs_mod, "same_crs", lambda *_a: True)
+    monkeypatch.setattr(change_mod, "raster_srs", lambda _job: "EPSG:7850+5711")
+
+    def cut(argv, **_kw):  # type: ignore[no-untyped-def]
+        assert argv[argv.index("-tr") + 1] == "0.5"
+        raise Reached
+
+    monkeypatch.setattr(change_mod, "run", cut)
+    with pytest.raises(Reached):
+        change_mod.change(later, earlier, surface="dtm")
+    with pytest.raises(SurveyError, match="don't align"):
+        change_mod.change(later, earlier, surface="dsm")
+
+
+def test_a_failed_re_run_leaves_no_record_of_the_raster_it_overwrote(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    job = make("a")
+    surfaces(job, res=0.5, chm=False)
+
+    def fail(*_a, **_kw):  # type: ignore[no-untyped-def]
+        raise SurveyError("disk full")
+
+    monkeypatch.setattr(surfaces_mod, "_void_mask", fail)  # after dtm.tif was written at the new --res
+    with pytest.raises(SurveyError, match="disk full"):
+        surfaces(job, res=1.0, dsm=False, chm=False)
+    assert set(job.sidecar.products) == {"copc", "classified", "dsm", "dsm_voids"}
+    with pytest.raises(SurveyError, match="no 'dtm' product"):
+        volume_mod.volume(job, Path("pile.geojson"))
+    assert surface_grid(job, "dsm").res == 0.5

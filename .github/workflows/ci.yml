@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.11", "3.13", "3.14"]
+        python-version: ["3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +48,8 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --all-extras --python ${{ matrix.python-version }}
       - run: uv run --no-sync pytest --tb=short -q
+      - name: .env.example matches the declared settings
+        run: uv run --no-sync python -m argus_cortex.settings --env-example argus_survey.declared:SETTINGS --check
 
   image-test:
     runs-on: ubuntu-latest
@@ -75,7 +77,13 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    needs: [lint, unit, image-test]
+    # After `branches` too: a main commit that fails it gets no dist artifact. That job is skipped off main, and a
+    # skipped need would skip this one, so the condition is spelled out.
+    needs: [lint, unit, image-test, branches]
+    if: >-
+      !cancelled() && needs.lint.result == 'success' && needs.unit.result == 'success'
+      && needs.image-test.result == 'success'
+      && (needs.branches.result == 'success' || needs.branches.result == 'skipped')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,12 +101,12 @@ jobs:
   suite-rules:
     # argus-ci suite rules: lint rules that each eliminate a finding class. New violations fail;
     # existing ones are in .suite-rules-baseline.json, which may only shrink.
-    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
+    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@02cc7ae59c58c1136a4e460f4baca9957fd49ff2 # v1.4.0
 
   docs-check:
     # argus-ci docs check: docs/cli.md matches the CLI, and README.md + docs/**/*.md (what PyPI and
     # argus-sightline publish) carry no private IPs, home or server paths, or non-noreply emails.
-    uses: smk762/argus-ci/.github/workflows/docs-check.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
+    uses: smk762/argus-ci/.github/workflows/docs-check.yml@02cc7ae59c58c1136a4e460f4baca9957fd49ff2 # v1.4.0
     with:
       cli-module: argus_survey.cli
       cli-name: argus-survey
@@ -108,7 +116,8 @@ jobs:
   branches:
     # main is never ahead of dev. A PR into main is only the release PR from dev, and every commit
     # pushed to main carries a tree dev already has: a fast-forward to a dev commit, or the release
-    # PR's merge commit (identical to the dev commit it merged).
+    # PR's merge commit (identical to the dev commit it merged). Every commit, not only the pushed
+    # tip: scripts/check-main-on-dev.sh walks all that main has and dev lacks.
     if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
@@ -132,9 +141,4 @@ jobs:
             exit 0
           fi
           git fetch -q origin dev
-          tree=$(git rev-parse 'HEAD^{tree}')
-          if ! git log --format=%T origin/dev | grep -qx "$tree"; then
-            echo "::error::main ($(git rev-parse --short HEAD)) has content dev lacks: git diff origin/dev $(git rev-parse --short HEAD)"
-            exit 1
-          fi
-          echo "main's tree is on dev."
+          scripts/check-main-on-dev.sh HEAD origin/dev

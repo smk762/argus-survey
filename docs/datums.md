@@ -30,7 +30,7 @@ default. If the data don't say what their heights are, the job says "none" until
 | A transformation's every candidate needs a grid that isn't installed | `ingest`, `accuracy` (check points) | the grid is added to the image |
 | PROJ offers only a ballpark operation | the same | — (a ballpark ignores datum and geoid differences) |
 | `--assume-vertical` on data that already declare a vertical datum | `ingest` | use `--s-srs` to override a wrong file CRS |
-| A base or design raster with no CRS, another horizontal CRS, or another vertical datum | `volume --base surface:…`, `cutfill` (rasters are never transformed vertically) | it is in the job CRS. One that declares no vertical datum is accepted when `--base-vertical` / `--design-vertical` states the job's (recorded as a job warning) |
+| A base or design raster with no CRS, another horizontal CRS, or another vertical datum | `volume --base surface:…`, `cutfill` (rasters are never transformed vertically) | it is in the job CRS. One that declares no vertical datum is accepted when `--base-vertical` / `--design-vertical` states the job's (recorded as a job warning, not in `crs.vertical_assumed`: see [What counts as assumed](#what-counts-as-assumed)) |
 | Two epochs in different CRSs | `change` | both jobs are in the same CRS |
 
 `qa`, `ground` and `export` don't depend on what the heights mean, so they run without a vertical datum.
@@ -46,12 +46,19 @@ A vertical datum is **assumed** when you state it rather than the data declaring
 - `--assume-vertical EPSG:5711` (or any vertical EPSG code): the heights are taken to be on that datum.
 - `--assume-vertical ellipsoidal`: the heights are taken to be ellipsoidal heights on the horizontal CRS's
   datum. The common case is drone output labelled MGA2020 with GNSS heights.
-- `--base-vertical` / `--design-vertical` on a raster that declares no vertical datum.
+- `--base-vertical` / `--design-vertical` on a raster that declares no vertical datum: that one raster's heights
+  are taken to be on the job's datum.
 
-The assumption is written to `crs.vertical_assumed` as a sentence, for example
+The two kinds are recorded in different places. An assumption about the **job's** heights (`--assume-vertical`) is
+written to `crs.vertical_assumed` as a sentence, for example
 `--assume-vertical EPSG:5711: the input declares no vertical datum; the user stated its heights are AHD height`.
 It carries through any later transformation: heights taken to AHD from an assumed ellipsoidal datum are still
 marked assumed. Rasters, volumes and accuracy statements derived from the job inherit it.
+
+An assumption about a **base or design raster** leaves the job's own `crs` alone. It is a job warning (`job.json` →
+`warnings`, the step's `warning` event), for example
+`design formation.tif has no vertical datum; the user stated EPSG:5711`. The report lists it in its amber Warnings
+box, not the red banner. Only the volumes taken against that raster depend on it, so check it before relying on them.
 
 A vertical datum read from the file, or reached by a recorded transformation from a declared one, is not
 assumed.
@@ -60,7 +67,7 @@ assumed.
 
 `report.html` puts a red banner at the top of the report, and red text in its CRS table, in two cases:
 
-- **Vertical datum assumed**: "Vertical datum ASSUMED, not read from the data", followed by the recorded
+- **Vertical datum assumed** (`crs.vertical_assumed`, so the job's own heights): "Vertical datum ASSUMED, not read from the data", followed by the recorded
   reason. Every height in the report depends on something the data didn't say. If the assumption is wrong,
   every elevation, contour and accuracy figure is wrong by the datum difference (tens of metres
   between ellipsoidal and AHD in WA), and volumes taken against a different-datum base are too.

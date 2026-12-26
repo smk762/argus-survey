@@ -6,6 +6,104 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
+### Changed
+
+- **Breaking (wire):** a request to the ground or run step whose `method` is anything but `smrf` or `csf`
+  (`GroundBody.method`, `RunBody.method`) is now refused with a 422; it used to be accepted and fail in the step.
+  Both use the enum `GroundReport.method` records. `schema/survey-wire.schema.json` is regenerated (the two request
+  `method` fields gain the enum; `job.json` is unchanged), so argus-sightline must regenerate its types
+  (`npm run wire:local`, or `wire:pull` after the tag).
+- **The release image is checked before it is pushed.** `release.yml` built and pushed the image (the version tag,
+  and `:latest` on a final) and only then asked it for `/health`; a failed check left the bad image published. It
+  now builds into the runner, checks `/health` there, and then tags and pushes that same loaded image, so nothing is
+  built twice. The pushed image no longer carries BuildKit's default provenance attestation.
+- **CI's `branches` job checks every commit `main` has and `dev` lacks**, not only the pushed tip
+  (`scripts/check-main-on-dev.sh`), and `build` waits for it, so a `main` commit that fails it gets no `dist`
+  artifact.
+- **Settings are declared and named `ARGUS_SURVEY_*`** ([argus-cortex#409](https://github.com/smk762/argus-cortex/issues/409)).
+  Every survey variable is declared in `argus_survey.declared` and read through `Setting.get()`, so the suite file
+  works for all of them, and `.env.example` is generated from the declarations (CI checks it). `SURVEY_DATA_DIR`,
+  `SURVEY_JOBS_DIR`, `SURVEY_ALLOW_PROCESS`, `SURVEY_CORS_ORIGINS` and `SURVEY_WORKERS` are now `ARGUS_SURVEY_*`.
+  **The old names still work** and log a deprecation once; compose falls back to them on the host too. The image sets
+  its own directories as `ARGUS_SURVEY_DEFAULT_DATA_DIR` and `ARGUS_SURVEY_DEFAULT_JOBS_DIR`, so a value you give
+  under either name wins over them. Compose's
+  own `SURVEY_IN_HOST`, `SURVEY_JOBS_HOST`, `SURVEY_BIND`, `SURVEY_PORT`, `SURVEY_IMAGE` and `SURVEY_VERSION` keep
+  their names, and so do the `$SURVEY_DATA_DIR` / `$SURVEY_JOBS_DIR` placeholders the API writes into paths
+  (clients read them).
+- **Wire:** `ZoneVolume`'s areas and above/below volumes (`area_m2`, `above_m3`, `below_m3`, `area_above_m2`,
+  `area_below_m2` and their `ground_*` counterparts) carry `minimum: 0`, as its description already said; the net
+  volumes stay signed. `schema/survey-wire.schema.json` is regenerated. No value `job.json` records changes.
+- **API paths:** a root is rewritten to `$SURVEY_DATA_DIR` / `$SURVEY_JOBS_DIR` only where it is the whole path. With
+  a data root of `/data`, `/mnt/data/x.laz` came back as `/mnt$SURVEY_DATA_DIR/x.laz`, and `/data+old/x.laz` as if it
+  were under the root. A root that ends a sentence in a message (`… under /data.`) is now rewritten too.
+- **argus-cortex 0.22 → 0.23** (`>=0.23.0,<0.24`; base dependency and the `server` extra) and **argus-ci v1.3.0 → v1.4.0**. argus-cortex 0.23 needs Python 3.12, so **`requires-python` is now `>=3.12`** (3.11 dropped from CI and the classifiers). `tools.sha256_file` is replaced by `argus_cortex.hashing.sha256_file` (same digest and errors). The new suite-rules hits are baselined.
+
+### Added
+- **Property-based tests** (`tests/test_properties.py`, Hypothesis, a dev dependency): CRS definitions, input paths,
+  path redaction, projinfo output, the snapped grid, blunder screening, the accuracy class test, profile ticks
+  and the `job.json` round trip are checked on generated input, with the cases they found pinned. CI and the image run a fixed set of examples;
+  `HYPOTHESIS_PROFILE=deep` runs thousands (#117).
+- **Release:** `release.yml` refuses a `v*` tag whose commit is on neither `dev` nor `main` before it builds or
+  publishes anything, and its `/health` check removes its container however it ends.
+- **CI:** `branch-rules.yml` runs argus-ci's shared branch rules (a PR into `main` only from this repo's `dev`, `main`
+  never ahead of `dev`, no `main`-only commit on a branch), and runs them again when a PR is retargeted.
+
+### Fixed
+- **Volumes, cut/fill and change use the grid their raster was built on.** After `surfaces` was re-run for only some
+  surfaces at another `--res`, they read the older raster with the new run's grid, which could give a volume of the
+  wrong area with no error. **Volumes, cut/fills and changes worked out after such a re-run should be run again.** A
+  new change replaces the old one, but a new volume or cut/fill is added beside it: the wrong figures stay in
+  `job.json` and are still listed, first, in `report.html`. For a report without them, redo the job from
+  `ingest --force` or in a new job. A surfaces run that fails part-way now leaves no product for the rasters it was
+  rebuilding, instead of a new raster under the old record.
+- **`ingest --force` forgets every result of the previous dataset.** QA, ground, surfaces, contours, volumes, changes,
+  accuracy, profiles and timings stayed in `job.json` and were read as current (ground's density area, the LoD from
+  accuracy, the report). The command log is kept.
+- **`ingest` refuses an input or crop file that it would delete or overwrite** (the job's own products on `--force`,
+  or a file at the job's `points.copc.laz`); re-projecting a job from its own COPC used to lose the cloud.
+- **API:** a `change` holds the job it compares `against`, so a step there gets a `409` instead of rewriting the rasters
+  being read; a change against a job that is running a step gets one too. Host roots are also redacted where a
+  path is a JSON key.
+- **A job ingested from a lon/lat cloud opens again.** The source CRS's `unit_factor` (metres per unit) was NaN for
+  degrees, which `job.json` stores as `null` and the next command refused as invalid. It is now `null` in the model
+  too, so jobs already written that way open as well.
+- **`job.json` is never replaced by one that can't be read back** (a NaN or infinite figure, a file name that is not
+  UTF-8): the step fails with the fields named and the last good record stays.
+- **A check point that misses beside others that fit exactly is listed as a blunder.** With no accuracy class to
+  judge by, a residual is compared with 3 × the RMSE of the other residuals; when that was exactly 0 nothing was
+  flagged. The reported statistics are unchanged.
+- **Ground** refuses a cloud that covers no area, which has no ground density or spacing, instead of recording NaN.
+- **Wire:** `CrsRef.unit_factor` is `number | null`. `schema/survey-wire.schema.json` is regenerated, so
+  argus-sightline should regenerate its types (`npm run wire:local`, or `wire:pull` after the tag).
+- **An input path is resolved until it stops changing** before it is checked against `SURVEY_DATA_DIR`
+  (`config.resolve_under_root`), so the check is made on the place the path really names on every supported Python.
+  A path that cannot be resolved (`~user` for a user that does not exist, say) is now refused like any other bad
+  path (HTTP 400) instead of failing with an internal error.
+- `grid.snap` refuses, with a `SurveyError`, bounds whose coordinates are too large for the resolution (it raised
+  `OverflowError`, or returned a grid with no cells); `profile.nice_ticks` returns no ticks for bounds past ±1e300
+  or within 1e-300 of each other and of zero (it raised `OverflowError` or `ValueError`). Neither changes any real
+  survey's output.
+- **A request takes the job before it reads `job.json`.** `POST /jobs/{id}/{step}` loaded the sidecar and only then
+  checked that no step was running. A request that arrived while a step was finishing could read the old sidecar,
+  pass the check once that step ended, and save its stale copy over the finished step's products, steps and
+  commands. The job is now taken first (409 if a step is running) and read afterwards; a job that can't be opened
+  is given back.
+
+### Security
+- **A product's file is one of the job's own.** `Job.path()` refuses a name that leaves the job dir (`..`, an
+  absolute path, a symlink out), so a `job.json` edited to name another file can't have it served by
+  `GET /jobs/{id}/{kind}` (now a 404), hashed as a product, or unlinked by a re-ingest or re-export.
+  `tools.find_grid()` takes a bare grid name only: one with a separator or `..` is in no PROJ search path.
+- **`env/lock.sh` pins no archive it could not check.** A package whose channel record had no sha256 (or no record
+  at all) was pinned by the hash of whatever was downloaded. A fresh resolve now stops there; `--rehash` compares
+  each archive with the old lock's own hash (sha256, or md5 for an old lock) and stops when there is none.
+- The repo guards read more closely: the micromamba download must be the curl that writes the file that is checked,
+  and a `sha256sum -c` whose failure is thrown away (`|| true`, `;`, `set +e`) counts as no check; `skip-existing`
+  counts only inside the publish step's `with:`; the dependabot cooldown guard reads CRLF files and flow-style
+  `cooldown: {default-days: 7}`.
+
 ## [0.4.0] - 2026-12-18
 
 ### Removed
@@ -14,6 +112,8 @@ All notable changes to this project are documented here. The format follows
   redirects to `/docs`; the map-view routes (`/jobs/{id}/web/{kind}`) stay, as sightline uses them. The viewer's
   INVARIANTS rows (CDN integrity, module pins, HTML sinks) are replaced by one: the service serves no HTML page
   (`test_rules::test_the_service_serves_no_pages`). The README screenshot of the viewer is removed.
+  The viewer entries under Security and Fixed below (hash-pinned modules, no `innerHTML`, `?api=`, point-cloud
+  loading) are the record of work done on it before it was removed: none of that code, nor its checks, is in 0.4.0.
 
 ### Changed
 - **argus-cortex 0.19 → 0.22**, pinned (`>=0.22.0,<0.23`; base dependency and the `server` extra).
@@ -42,8 +142,10 @@ All notable changes to this project are documented here. The format follows
   matching anaconda.org's published sha256 (it publishes none for libcrc32c 1.1.2, which matches the old md5).
   micromamba installs a malformed fragment (`#sha256:null`) unchecked, so `test_dockerfile_pins` checks each line's form.
 - **Products open sandboxed.** HTML and SVG products (the report, the profile SVG) open inline from the API's origin;
-  every product response now carries `Content-Security-Policy: sandbox; default-src 'none'` (inline CSS and data:
-  images allowed) and `nosniff`, so markup that slipped past the generators' escaping can't run script as that origin.
+  every product response now carries
+  `Content-Security-Policy: sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'` (the last two are
+  what let the report keep its inline CSS and embedded `data:` thumbnails) and `nosniff`, so markup that slipped
+  past the generators' escaping can't run script as that origin.
 - **Viewer modules are hash-pinned.** three, OrbitControls, copc and laz-perf, and what they import (three.core.js,
   cross-fetch), are pinned in the import map's `integrity` table; the laz-perf wasm is fetched with its SHA-384 and
   handed to laz-perf, which fetches nothing itself. A browser that supports import-map integrity (Chrome 127+) refuses
@@ -197,7 +299,7 @@ First release, published to PyPI and GHCR.
 - Viewer (`/viewer`): MapLibre map of surfaces, density, change, contours and coverage; the classified cloud streamed from the COPC (copc.js + laz-perf + three.js) coloured by elevation/class/intensity; job CRS and warnings; profile drawing when processing is allowed.
 - Docs: README walkthrough on public USGS 3DEP data (`make sample`), WA datum table, runbook, data sources, argus-atlas showcase. `make demo`/`up`/`down`.
 - Ingest refuses geographic and Web Mercator working CRSs (Mercator metres are not ground metres).
-- API on :8107 (`argus-survey serve`, compose `serve`): health, doctor, inputs, jobs, products by kind with HTTP Range (COPC streams), web map views (Web Mercator PNG + corners, WGS 84 GeoJSON), and `POST /jobs/{id}/{step}` for every step streaming Server-Sent Events. Read-only unless `SURVEY_ALLOW_PROCESS`; inputs are names under `SURVEY_DATA_DIR`.
+- API on :8107 (`argus-survey serve`, compose `serve`): health, doctor, inputs, jobs, products by kind with HTTP Range (COPC streams), web map views (Web Mercator PNG + corners, WGS 84 GeoJSON), and `POST /jobs/{id}/{step}` for every step streaming Server-Sent Events. Read-only unless `SURVEY_ALLOW_PROCESS`; inputs are names under `SURVEY_DATA_DIR`. The API has no authentication: with the flag set, anyone who can reach the port can run steps, so set it only on a loopback or otherwise trusted listener (`docs/api.md`, "Read-only by default").
 - Docs: README API route table, step names and body models (pointing at the wire schema); how check points are split into NVA/VVA; the 0.10 m default LoD; `synth DIR --kit` syntax; which commands take `--job`/`--out`. SPEC.md marked as the historical v0 brief, with where it diverges.
 
 ## [0.1.0rc1] - 2026-10-31

@@ -41,6 +41,8 @@ import math
 import statistics
 from pathlib import Path
 
+from argus_cortex.hashing import sha256_file
+
 from argus_survey import crs as crs_mod
 from argus_survey import rasters
 from argus_survey.jobs import Job
@@ -54,7 +56,7 @@ from argus_survey.models import (
     TransformOp,
 )
 from argus_survey.qa import horizontal_srs
-from argus_survey.tools import run, sha256_file
+from argus_survey.tools import run
 
 STEP = "accuracy"
 STANDARD = "ASPRS Positional Accuracy Standards for Digital Geospatial Data, Edition 2, Version 2 (2024)"
@@ -166,7 +168,7 @@ def blunder_ids(residuals: list[tuple[str, float]], target_m: float | None) -> l
     out = []
     for i, e in residuals:
         limit = BLUNDER_FACTOR * math.sqrt(max(total - e * e, 0.0) / (n - 1))
-        if limit > 0 and abs(e) > limit:
+        if abs(e) > limit:  # others that all fit exactly give a limit of 0: any error beside them is beyond it
             out.append(i)
     return out
 

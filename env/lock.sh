@@ -3,9 +3,11 @@
 #   env/lock.sh            resolve geo.yml afresh (new versions)
 #   env/lock.sh --rehash   rebuild the lock from itself: the same packages, re-pinned (e.g. md5 → sha256)
 #
-# Each package is pinned by the sha256 of the archive micromamba downloaded, which it had already checked against
-# the channel's repodata (or the old lock's hash). md5 alone is collision-broken. micromamba accepts a malformed
-# fragment silently ("#sha256:null" installs unchecked), so test_dockerfile_pins checks every line's form.
+# Each package is pinned by the sha256 of the archive micromamba downloaded, and that archive is compared here with
+# a hash from outside it: the sha256 the channel's repodata published (a fresh resolve), or the old lock's own hash
+# (--rehash). With neither to compare, the script stops: it never pins whatever happened to be downloaded. md5 alone
+# is collision-broken. micromamba accepts a malformed fragment silently ("#sha256:null" installs unchecked), so
+# test_dockerfile_pins checks every line's form.
 set -euo pipefail
 cd "$(dirname "$0")"
 case "${1:-}" in
@@ -30,10 +32,28 @@ docker run --rm -e SPEC="$spec" -v "$PWD":/env -w /env ubuntu:26.04 bash -eo pip
       pkg="$MAMBA_ROOT_PREFIX/pkgs/${url##*/}"
       [ -f "$pkg" ] || { echo "no downloaded archive for $url" >&2; exit 1; }
       sha=$(sha256sum "$pkg" | cut -c1-64)
-      # when the channel published a sha256 (resolving from geo.yml), it must agree with the archive
+      # the channel sha256 micromamba recorded for the package, if it had one
       record="${pkg%.conda}"; record="${record%.tar.bz2}/info/repodata_record.json"
-      want=$(grep -o "\"sha256\": *\"[0-9a-f]\{64\}\"" "$record" | grep -o "[0-9a-f]\{64\}" || true)
-      [ -z "$want" ] || [ "$want" = "$sha" ] || { echo "$url: archive sha256 $sha, channel says $want" >&2; exit 1; }
+      want=""
+      if [ -f "$record" ]; then
+        want=$(grep -o "\"sha256\": *\"[0-9a-f]\{64\}\"" "$record" | grep -o "[0-9a-f]\{64\}" | head -n 1 || true)
+      fi
+      if [ "$SPEC" = geo.yml ]; then
+        # a fresh resolve: the channel publishes a sha256 for every package, and the archive must be checked against it
+        [ -n "$want" ] || { echo "$url: no channel sha256 in $record to check the archive against" >&2; exit 1; }
+      else
+        # --rehash: the old lock named this archive by hash (sha256, or a bare md5), and it must still be that one
+        old=$(grep -F -m 1 "$url#" "$SPEC" | sed "s/^[^#]*#//" || true)
+        case "$old" in
+          sha256:????????????????????????????????????????????????????????????????) have="sha256:$sha" ;;
+          ????????????????????????????????) have=$(md5sum "$pkg" | cut -c1-32) ;;
+          *) echo "$url: the old lock has no hash to check the archive against (${old:-none})" >&2; exit 1 ;;
+        esac
+        [ "$old" = "$have" ] || { echo "$url: archive is $have, the old lock says $old" >&2; exit 1; }
+      fi
+      if [ -n "$want" ] && [ "$want" != "$sha" ]; then
+        echo "$url: archive sha256 $sha, channel says $want" >&2; exit 1
+      fi
       echo "$url#sha256:$sha"
     done; } > geo-linux-64.lock.tmp
   grep -q "^https://" geo-linux-64.lock.tmp

@@ -122,7 +122,7 @@ so the choice can be checked.
 | `serve` | the API on :8107 |
 
 Run any of them with `--help`. All job commands (everything except `doctor`, `info`, `synth`, `schema` and
-`serve`) take `--job ID` (under `SURVEY_JOBS_DIR`) or `--out DIR`. Each step's parameters, outputs and
+`serve`) take `--job ID` (under `ARGUS_SURVEY_JOBS_DIR`) or `--out DIR`. Each step's parameters, outputs and
 refusals are in [Workflow steps](https://github.com/smk762/argus-survey/blob/main/docs/steps.md); every option is in the generated
 [CLI reference](https://github.com/smk762/argus-survey/blob/main/docs/cli.md).
 
@@ -162,9 +162,12 @@ alongside the grid values.
 ## API
 
 `argus-survey serve` (or `make up`) starts FastAPI on **:8107**. It is **read-only by default**: set
-`SURVEY_ALLOW_PROCESS=1` to enable `POST /jobs/{id}/{step}`, which streams Server-Sent Events (each command,
-warning, and the result). Inputs are named relative to `SURVEY_DATA_DIR`; products are fetched by
+`ARGUS_SURVEY_ALLOW_PROCESS=1` to enable `POST /jobs/{id}/{step}`, which streams Server-Sent Events (each command,
+warning, and the result). Inputs are named relative to `ARGUS_SURVEY_DATA_DIR`; products are fetched by
 `(job id, kind)` with HTTP range support, so a client streams the COPC straight from the API.
+
+The API has **no authentication**: with processing enabled, anyone who can reach the port can run steps. It binds
+`127.0.0.1` by default (`serve --host`, compose's `SURVEY_BIND`); keep it there, or behind an authenticating proxy.
 
 Routes, request bodies, SSE events and error codes are in [HTTP API](https://github.com/smk762/argus-survey/blob/main/docs/api.md). The request
 bodies, `HealthInfo`, the SSE payloads and `job.json` are all in one JSON Schema,

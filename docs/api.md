@@ -9,19 +9,31 @@ defined in one JSON Schema,
 ## Read-only by default
 
 Every `POST` is refused with `403` and
-`{"detail": "processing is disabled on this host (set SURVEY_ALLOW_PROCESS=1 …)"}` unless `SURVEY_ALLOW_PROCESS`
-is `1`, `true`, `yes` or `on`. `GET /health` reports the posture as `read_only` (`not SURVEY_ALLOW_PROCESS`), and
+`{"detail": "processing is disabled on this host (set ARGUS_SURVEY_ALLOW_PROCESS=1 …)"}` unless `ARGUS_SURVEY_ALLOW_PROCESS`
+is `1`, `true`, `yes` or `on`. `GET /health` reports the posture as `read_only` (`not ARGUS_SURVEY_ALLOW_PROCESS`), and
 clients disable their write controls on it. A read never changes a job: map views are cached under
 `<job>/.web/` and are not recorded in `job.json`.
 
+**The API has no authentication.** `ARGUS_SURVEY_ALLOW_PROCESS` is the only gate on the process routes: with it on,
+anyone who can reach the port can start PDAL, GDAL and PROJ runs and write under the jobs directory. So turn it on
+only where the listener is loopback or a network you trust. `argus-survey serve` binds `127.0.0.1` unless `--host`
+says otherwise, and compose publishes the port on `${SURVEY_BIND:-127.0.0.1}`. To offer processing beyond the host,
+keep that bind and put an authenticating reverse proxy in front; don't set `SURVEY_BIND` or `--host` to a routable
+address with the flag on.
+
 Clients never send filesystem paths:
 
-- **Inputs** are names relative to `SURVEY_DATA_DIR` (`/data/in` in the image), resolved under that root. A name
-  that escapes it is refused (`400`), and one that doesn't exist is `404`. `GET /inputs` lists what is there.
-- **Jobs** are ids matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, under `SURVEY_JOBS_DIR`.
+- **Inputs** are names relative to `ARGUS_SURVEY_DATA_DIR` (`/data/in` in the image), resolved under that root. `GET
+  /inputs` lists what is there. The same rule covers every body field that names a file: `inputs` and `crop` (`ingest`,
+  `run`), `polygon` (`volume`, `cutfill`, `change`, `export`), the name in `base: "surface:<name>"` (`volume`), `design`
+  (`cutfill`), `checks` (`accuracy`) and `line_file` (`profile`). A name that leads out of the root (`..`, an absolute
+  path elsewhere, a symlink) or doesn't exist is refused before the step reads anything. The step has been accepted by
+  then, so the refusal is the stream's [`error` event](#server-sent-events) ("escapes the configured root", "not found
+  under the data root"), not a `400` or `404` status.
+- **Jobs** are ids matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, under `ARGUS_SURVEY_JOBS_DIR`.
 - **Products** are addressed by `(job id, kind)`.
 
-`serve --cors` allows the origins in `SURVEY_CORS_ORIGINS` (default `http://localhost:3000`) and exposes the
+`serve --cors` allows the origins in `ARGUS_SURVEY_CORS_ORIGINS` (default `http://localhost:3000`) and exposes the
 `Range` headers that COPC streaming needs.
 
 ## Routes
@@ -30,9 +42,9 @@ Clients never send filesystem paths:
 |---|---|
 | `GET /health` | `HealthInfo`: `{status, service, version, read_only, tools}`, inside the Argus suite's `ServiceHealth` body (argus-cortex), which adds `service_version`, `started_at`, `wire` (`survey_version`, the `job.json` schema version), `capabilities`, `checks`, `build` and `peer`. `status` is always `ok` and the route always answers `200`: no dependency check is registered, and a missing tool shows as `null` in `tools` and in full at `GET /doctor`. Not listed in `/openapi.json` |
 | `GET /doctor` | the toolchain report, as `argus-survey doctor`, plus `ok` |
-| `GET /inputs` | `{points, vectors, rasters, tables}`: names under `SURVEY_DATA_DIR`, by file type |
+| `GET /inputs` | `{points, vectors, rasters, tables}`: names under `ARGUS_SURVEY_DATA_DIR`, by file type |
 | `GET /jobs` | `{jobs: [JobDigest]}` |
-| `GET /jobs/{id}` | the sidecar (`job.json`); see [Provenance](provenance.md). Paths under the host's data and jobs roots read `$SURVEY_DATA_DIR/…` and `$SURVEY_JOBS_DIR/…`, in `inputs`, recorded argv and pipelines alike (SSE frames too); `job.json` on disk keeps them exact |
+| `GET /jobs/{id}` | the sidecar (`job.json`); see [Provenance](provenance.md). Paths under the host's data and jobs roots read `$SURVEY_DATA_DIR/…` and `$SURVEY_JOBS_DIR/…`, in `inputs`, recorded argv and pipelines alike (SSE frames too); `job.json` on disk keeps them exact. The two are fixed placeholders for `ARGUS_SURVEY_DATA_DIR` and `ARGUS_SURVEY_JOBS_DIR`, spelled without the prefix because clients read them; they are not settings to look up |
 | `GET /jobs/{id}/{kind}` | a product by kind (`copc`, `dtm`, `report`, …), with HTTP Range (`206`), so COPC readers stream it. `404` if the job has no such product, `410` if it is recorded but missing on disk |
 | `GET /jobs/{id}/web/{kind}` | a map view: a raster gives `RasterView` (`{kind, png, url, coordinates, range, ramp}`, lon/lat corners), a vector gives WGS 84 GeoJSON |
 | `GET /jobs/{id}/web/{kind}/image` | the raster map view's EPSG:3857 PNG |
@@ -62,7 +74,9 @@ Clients never send filesystem paths:
 
 Drawn geometry is saved in the job directory under a content hash, so the recorded argv keeps pointing at
 the exact geometry used. Steps other than `ingest` and `run` need the job to exist (`404`). Only one step
-runs per job at a time: a second `POST` while one is running gets `409`. An unknown step is `404`.
+runs per job at a time: a second `POST` while one is running gets `409`. A `change` also holds the job it compares
+`against`: a step on that job gets `409` until the change ends, and so does a change against a job that is running a
+step (several changes may share one baseline). An unknown step is `404`.
 
 ## Server-Sent Events
 

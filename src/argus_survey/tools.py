@@ -15,7 +15,6 @@ so PROJ can never fetch a grid mid-job; grids are provisioned up front and
 from __future__ import annotations
 
 import functools
-import hashlib
 import json
 import os
 import re
@@ -29,6 +28,7 @@ from typing import Any
 
 import structlog
 from argus_cortex import utc_now
+from argus_cortex.fs import PathRefused, safe_name
 
 from argus_survey.models import CommandRecord, SurveyError, ToolVersions
 
@@ -301,20 +301,19 @@ def proj_search_paths() -> tuple[Path, ...]:
 
 
 def find_grid(name: str) -> Path | None:
-    """The file PROJ would open for grid *name*, or ``None`` if it is in no search path."""
+    """The file PROJ would open for grid *name*, or ``None`` if it is in no search path.
+
+    A grid is a bare file name (PROJ's database lists no other kind); anything else is in no search path, so a
+    name with a separator or ``..`` can't make a file outside them count as an installed grid."""
+    try:
+        safe_name(name, label="grid name")
+    except PathRefused:
+        return None
     for root in proj_search_paths():
         candidate = root / name
         if candidate.is_file():
             return candidate
     return None
-
-
-def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        while block := fh.read(chunk):
-            h.update(block)
-    return h.hexdigest()
 
 
 # `<hash>  <name>` (text mode) or `<hash> *<name>` (binary); a leading `\\` marks an escaped name (GNU coreutils).

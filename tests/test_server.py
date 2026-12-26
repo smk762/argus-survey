@@ -63,6 +63,40 @@ def test_path_fence(roots, bad: str) -> None:  # type: ignore[no-untyped-def]
     assert events[-1][0] == "error" and "escapes" in events[-1][1]["message"]
 
 
+@pytest.mark.parametrize(
+    ("step", "body"),
+    [
+        ("ingest", {"inputs": ["NAME"]}),
+        ("ingest", {"inputs": ["site/a.laz"], "crop": "NAME"}),
+        ("run", {"inputs": ["NAME"]}),
+        ("run", {"inputs": ["site/a.laz"], "crop": "NAME"}),
+        ("volume", {"polygon": "NAME"}),
+        ("volume", {"polygon": "pile.geojson", "base": "surface:NAME"}),
+        ("cutfill", {"design": "NAME"}),
+        ("cutfill", {"design": "site/a.laz", "polygon": "NAME"}),
+        ("change", {"against": "j2", "polygon": "NAME"}),
+        ("accuracy", {"checks": "NAME", "crs": "EPSG:7850+5711"}),
+        ("profile", {"line_file": "NAME"}),
+        ("export", {"points": "las", "polygon": "NAME"}),
+    ],
+)
+def test_every_file_name_in_a_body_is_fenced(roots, step: str, body: dict) -> None:  # type: ignore[no-untyped-def]
+    """docs/api.md: each field that names a file resolves under the data root, refused in the stream's `error` event."""
+    from argus_survey.jobs import JobStore
+
+    for job in ("j1", "j2"):
+        JobStore(roots[1]).open(job, create=True)
+    c = client(roots, True)
+    for name, why in {
+        "../secret.laz": "escapes the configured root",
+        "/etc/passwd": "escapes the configured root",
+        "nope.laz": "not found under the data root",
+    }.items():
+        r = c.post(f"/jobs/j1/{step}", json=json.loads(json.dumps(body).replace("NAME", name)))
+        event, data = sse(r.text)[-1]
+        assert r.status_code == 200 and event == "error" and why in data["message"], (name, data)
+
+
 def test_ids_and_steps_validated(roots) -> None:  # type: ignore[no-untyped-def]
     c = client(roots, True)
     assert c.get("/jobs/..%2Fx").status_code in {400, 404}
@@ -162,6 +196,10 @@ def test_inline_products_are_sandboxed(roots, kind: str, name: str, body: str) -
     csp = [d.strip() for d in r.headers["content-security-policy"].split(";")]
     assert "sandbox" in csp and "default-src 'none'" in csp  # no allow-scripts, no allow-same-origin
     assert not any("script-src" in d or "allow-" in d for d in csp)
+    # the whole header, as CHANGELOG 0.4.0 documents it: the report's inline CSS and data: thumbnails still show
+    assert r.headers["content-security-policy"] == (
+        "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+    )
     assert r.headers["x-content-type-options"] == "nosniff"
 
 
@@ -212,6 +250,38 @@ def test_the_api_names_files_under_the_roots_not_the_hosts_layout(roots, monkeyp
         assert "$SURVEY_DATA_DIR/site/a.laz: no such file" in error[1][field]
         assert "$SURVEY_JOBS_DIR/j1/points.copc.laz" in error[1][field]
     assert str(data) not in json.dumps(error[1]) and str(jobs) not in json.dumps(error[1])
+
+
+def test_a_root_is_rewritten_only_where_it_is_the_whole_path(roots) -> None:  # type: ignore[no-untyped-def]
+    """`/data/in` inside `/mnt/data/in/…` or `/data/in+old/…` is another directory: rewriting it corrupts the record."""
+    from datetime import UTC, datetime
+
+    from argus_survey.jobs import JobStore
+    from argus_survey.models import CommandRecord
+
+    data, jobs = roots
+    others = [f"/mnt{data}/x.laz", f"/backup{jobs}/j1/x.laz", f"/mnt/v1.2{data}/x.laz"]
+    others += [f"{data}{c}old/x.laz" for c in "+@~%-."]
+    under = {
+        str(data): "$SURVEY_DATA_DIR",
+        f"U={data}/a.tif": "U=$SURVEY_DATA_DIR/a.tif",
+        f"/vsizip/{data}/a.zip": "/vsizip/$SURVEY_DATA_DIR/a.zip",  # GDAL: the absolute path starts at the second /
+        f"@{data}/args.txt": "@$SURVEY_DATA_DIR/args.txt",
+        f"cannot open '{data}/a.laz': no": "cannot open '$SURVEY_DATA_DIR/a.laz': no",
+        f"({data}) and {jobs}, not under {data}.": "($SURVEY_DATA_DIR) and $SURVEY_JOBS_DIR, not under $SURVEY_DATA_DIR.",
+    }
+    job = JobStore(jobs).open("j1", create=True)
+    job.sink(
+        CommandRecord(
+            step="ingest",
+            tool="pdal",
+            argv=[*others, *under],
+            started_at=datetime.now(UTC),
+            seconds=0,
+            returncode=0,
+        )
+    )
+    assert client(roots, False).get("/jobs/j1").json()["commands"][0]["argv"] == [*others, *under.values()]
 
 
 def test_reads_never_change_the_sidecar(roots) -> None:  # type: ignore[no-untyped-def]
@@ -297,6 +367,86 @@ def test_one_step_per_job_at_a_time(roots, monkeypatch: pytest.MonkeyPatch) -> N
         t.join(10)
     assert sse(first[0])[-1][0] == "done"
     assert c.post("/jobs/j1/qa", json={}).status_code == 200  # free again once the step ends
+
+
+def test_a_request_takes_the_job_before_it_reads_the_sidecar(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """A request that read job.json before it held the job would run on a copy another step has since replaced,
+    and its first save would drop that step's results."""
+    import threading
+
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import Job, JobStore
+
+    JobStore(roots[1]).open("j1", create=True)
+    real_open = JobStore.open
+    opened, release = threading.Event(), threading.Event()
+
+    def open_and_wait(self: JobStore, job_id: str, *, create: bool = False) -> Job:
+        job = real_open(self, job_id, create=create)
+        if not opened.is_set():  # only the first request waits, holding the sidecar it has just read
+            opened.set()
+            assert release.wait(10)
+        return job
+
+    def fake_qa(job: Job, **_kw):  # type: ignore[no-untyped-def]
+        job.warn(f"qa ran for {threading.current_thread().name}")
+        return {"ok": True}
+
+    monkeypatch.setattr(JobStore, "open", open_and_wait)
+    monkeypatch.setattr(qa_mod, "qa", fake_qa)
+    c = client(roots, True)
+    first: list[int] = []
+
+    t = threading.Thread(target=lambda: first.append(c.post("/jobs/j1/qa", json={}).status_code))
+    t.start()
+    try:
+        assert opened.wait(10)
+        second = c.post("/jobs/j1/qa", json={})  # arrives while the first has read the sidecar but not yet run
+    finally:
+        release.set()
+        t.join(10)
+    assert first == [200]
+    assert second.status_code == 409 and "already processing" in second.json()["detail"]
+    monkeypatch.setattr(JobStore, "open", real_open)
+    assert len(JobStore(roots[1]).open("j1").sidecar.warnings) == 1  # the one step that ran, nothing overwritten
+
+
+def test_a_job_is_freed_when_it_cannot_be_opened(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """The job is taken before it is read, so a failed read has to give it back."""
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+
+    monkeypatch.setattr(qa_mod, "qa", lambda job, **_kw: {"ok": True})
+    c = client(roots, True)
+    assert c.post("/jobs/j1/qa", json={}).status_code == 404  # no such job yet
+    JobStore(roots[1]).open("j1", create=True)
+    assert c.post("/jobs/j1/qa", json={}).status_code == 200
+
+
+@pytest.mark.parametrize("step", ["ground", "run"])
+def test_an_unknown_ground_method_is_refused_as_a_request(roots, step: str) -> None:  # type: ignore[no-untyped-def]
+    """`GroundReport.method` is smrf|csf, so a request may not ask for anything a job.json could not record."""
+    from argus_survey.jobs import JobStore
+
+    JobStore(roots[1]).open("j1", create=True)
+    body = {"method": "pmf", "inputs": ["site/a.laz"]} if step == "run" else {"method": "pmf"}
+    r = client(roots, True).post(f"/jobs/j1/{step}", json=body)
+    assert r.status_code == 422 and "smrf" in r.json()["detail"]
+
+
+def test_a_product_named_outside_the_job_is_not_served(roots) -> None:  # type: ignore[no-untyped-def]
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(roots[1]).open("j1", create=True)
+    (job.dir / "a.txt").write_text("a product")
+    job.add_product("thing", "a.txt", step="t")
+    (roots[1].parent / "secret.txt").write_text("not a product")
+    c = client(roots, False)
+    assert c.get("/jobs/j1/thing").text == "a product"
+    sidecar = job.dir / "job.json"
+    sidecar.write_text(sidecar.read_text().replace('"a.txt"', '"../../secret.txt"'))
+    r = c.get("/jobs/j1/thing")
+    assert r.status_code == 404 and "not a product" not in r.text
 
 
 @pytest.mark.tools
@@ -391,3 +541,65 @@ def test_run_passes_force_to_ingest(roots, monkeypatch: pytest.MonkeyPatch) -> N
         r = c.post("/jobs/j1/run", json={"inputs": ["site/a.laz"], "force": force})
         assert r.status_code == 200 and "stop after ingest" in r.text
     assert seen == [True, False]
+
+
+def test_a_change_holds_the_job_it_compares_against(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """A step on the other epoch would rewrite its rasters while the change reads them."""
+    import threading
+
+    from argus_survey import change as change_mod
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+
+    for name in ("base", "later", "latest"):
+        JobStore(roots[1]).open(name, create=True)
+    started, release = threading.Event(), threading.Event()
+
+    def slow(job, *_a, **_kw):  # type: ignore[no-untyped-def]
+        if not started.is_set():
+            started.set()
+            assert release.wait(10)
+        return {"ok": True}
+
+    monkeypatch.setattr(change_mod, "change", slow)
+    monkeypatch.setattr(qa_mod, "qa", slow)
+    c = client(roots, True)
+
+    def while_running(step: str, job: str, body: dict, check) -> None:  # type: ignore[no-untyped-def]
+        started.clear()
+        release.clear()
+        t = threading.Thread(target=lambda: c.post(f"/jobs/{job}/{step}", json=body))
+        t.start()
+        try:
+            assert started.wait(10)
+            check()
+        finally:
+            release.set()
+            t.join(10)
+
+    def during_change() -> None:
+        refused = c.post("/jobs/base/qa", json={})
+        assert refused.status_code == 409 and "being compared" in refused.json()["detail"]
+        assert c.post("/jobs/latest/change", json={"against": "base"}).status_code == 200  # a shared baseline
+        assert c.post("/jobs/base/qa", json={}).status_code == 409  # the first change still holds it
+
+    def during_qa() -> None:
+        refused = c.post("/jobs/later/change", json={"against": "base"})
+        assert refused.status_code == 409 and "'base' is already processing" in refused.json()["detail"]
+
+    while_running("change", "later", {"against": "base"}, during_change)
+    while_running("qa", "base", {}, during_qa)
+    for name in ("base", "later", "latest"):  # every job is free again
+        assert c.post(f"/jobs/{name}/qa", json={}).status_code == 200
+
+
+def test_a_root_used_as_a_key_is_redacted_too(roots) -> None:  # type: ignore[no-untyped-def]
+    from argus_survey.jobs import JobStore
+
+    data, jobs = roots
+    job = JobStore(jobs).open("j1", create=True)
+    (job.dir / "a.txt").write_text("a product")
+    job.add_product("thing", "a.txt", step="t", sources={str(data / "site" / "a.laz"): {"points": 1}})
+    r = client(roots, False).get("/jobs/j1")
+    assert str(data) not in r.text
+    assert r.json()["products"]["thing"]["meta"]["sources"] == {"$SURVEY_DATA_DIR/site/a.laz": {"points": 1}}

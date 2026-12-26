@@ -5,7 +5,7 @@ Routes::
     GET  /health                         argus-cortex's ServiceHealth: {status, service, version, read_only, tools}
                                          plus service_version, started_at, wire, capabilities, checks, build, peer
     GET  /doctor                         the toolchain report
-    GET  /inputs                         point clouds, vectors, rasters and CSVs under SURVEY_DATA_DIR (names only)
+    GET  /inputs                         point clouds, vectors, rasters and CSVs under ARGUS_SURVEY_DATA_DIR (names only)
     GET  /jobs                           {jobs: [JobDigest]}
     GET  /jobs/{id}                      the sidecar (job.json), host roots as $SURVEY_DATA_DIR / $SURVEY_JOBS_DIR
     GET  /jobs/{id}/web/{kind}           map view: raster → {png url, lon/lat corners}; vector → WGS 84 GeoJSON
@@ -15,9 +15,9 @@ Routes::
     GET  /                               redirects to /docs (the OpenAPI reference)
 
 Read-only by default: every POST is refused (403) by the shared
-:class:`argus_cortex.server.WriteGuard` unless ``SURVEY_ALLOW_PROCESS`` is truthy, and
+:class:`argus_cortex.server.WriteGuard` unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is truthy, and
 ``/health.read_only == not allow_process``. Clients name inputs relative to
-``SURVEY_DATA_DIR`` (resolved by :func:`~argus_survey.config.resolve_under_root`, so
+``ARGUS_SURVEY_DATA_DIR`` (resolved by :func:`~argus_survey.config.resolve_under_root`, so
 ``../`` and symlinks out are refused) and products by ``(job_id, kind)``; no route takes a
 filesystem path. A drawn profile line or volume polygon arrives as GeoJSON, not as a file.
 """
@@ -30,6 +30,7 @@ import json
 import os
 import re
 import threading
+from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -70,7 +71,9 @@ from argus_survey.models import (
 )
 from argus_survey.tools import ToolError, versions
 
-PROCESS_REFUSAL = "processing is disabled on this host (set SURVEY_ALLOW_PROCESS=1 to enable POST /jobs/{id}/{step})"
+PROCESS_REFUSAL = (
+    "processing is disabled on this host (set ARGUS_SURVEY_ALLOW_PROCESS=1 to enable POST /jobs/{id}/{step})"
+)
 INPUT_KINDS = {
     "points": (".las", ".laz", ".e57"),
     "vectors": (".geojson", ".json", ".gpkg", ".shp", ".fgb"),
@@ -105,8 +108,15 @@ class PathRedactor:
 
     ``job.json`` on disk keeps every path exact (it is the provenance record: inputs, argv, PDAL pipelines). Over the
     API the same record names them under the two roots instead, so a client learns names, not the host's layout. A
-    root matches only as a whole path component (``/data/in`` is not the start of ``/data/inputs``).
+    root matches only as a whole path: not the start of a longer name (``/data/in`` in ``/data/inputs`` or
+    ``/data/in+old``), nor the tail of another path (``/mnt/data/in``). What isn't part of a name ends one (a quote,
+    ``=``, ``:``, a space, a full stop that ends a sentence), and ``//`` starts one (``/vsizip//data/in/a.zip``):
+    where a string can be read both ways it is rewritten, since a root left in is the host's layout sent out.
     """
+
+    # What may not touch a root: characters that make it part of a longer name, before it and after it.
+    _BEFORE = r"(?<![\w.~+-])"
+    _AFTER = r"(?!\.*[\w~+@%-])"
 
     def __init__(self, roots: dict[str, Path]) -> None:
         forms: dict[str, str] = {}
@@ -116,17 +126,18 @@ class PathRedactor:
                     forms.setdefault(form.rstrip("/"), name)
         self._names = forms
         longest_first = sorted(forms, key=len, reverse=True)
-        self._pattern = re.compile("|".join(re.escape(f) + r"(?![\w.-])" for f in longest_first)) if forms else None
+        roots_re = "|".join(re.escape(f) + self._AFTER for f in longest_first)
+        self._pattern = re.compile(f"{self._BEFORE}(?:{roots_re})") if forms else None
 
     def text(self, s: str) -> str:
         return self._pattern.sub(lambda m: self._names[m.group(0)], s) if self._pattern else s
 
     def __call__(self, value: Any) -> Any:
-        """*value* (JSON-shaped: dicts, lists, strings, numbers) with both roots rewritten in every string."""
+        """*value* (JSON-shaped: dicts, lists, strings, numbers) with both roots rewritten in every string, keys too."""
         if isinstance(value, str):
             return self.text(value)
         if isinstance(value, dict):
-            return {k: self(v) for k, v in value.items()}
+            return {self(k): self(v) for k, v in value.items()}
         if isinstance(value, list):
             return [self(v) for v in value]
         return value
@@ -152,7 +163,8 @@ def create_app(
     data_root = config.data_dir(data_dir)
     store = JobStore(config.jobs_dir(jobs_dir))
     public = PathRedactor({"$SURVEY_DATA_DIR": data_root, "$SURVEY_JOBS_DIR": store.root})
-    busy: set[str] = set()
+    busy: set[str] = set()  # jobs a step is writing
+    compared: Counter[str] = Counter()  # jobs a change is reading as its other epoch
     busy_lock = threading.Lock()
 
     app = FastAPI(
@@ -282,7 +294,10 @@ def create_app(
         p = j.sidecar.products.get(kind)
         if p is None:
             raise HTTPException(404, f"job {job_id!r} has no {kind!r} (has: {', '.join(sorted(j.sidecar.products))})")
-        path = j.path(p.path)
+        try:
+            path = j.path(p.path)
+        except SurveyError as exc:  # job.json names a file outside the job dir
+            raise HTTPException(404, str(exc)) from exc
         if not path.is_file():
             raise HTTPException(410, f"{p.path} is recorded but missing on disk")
         media = MEDIA.get(path.suffix.lower(), "application/octet-stream")
@@ -500,14 +515,35 @@ def create_app(
             raise HTTPException(422, str(exc)) from exc
         if not is_safe_id(job_id):
             raise HTTPException(400, f"invalid job id {job_id!r}")
-        try:
-            j = store.open(job_id, create=creates)
-        except SurveyError as exc:
-            raise HTTPException(404, str(exc)) from exc
+        # A change also reads the other epoch's sidecar and rasters, so no step may rewrite that job meanwhile.
+        # Several changes may read one baseline at once.
+        other = parsed.against if isinstance(parsed, ChangeBody) else None
+
+        def free() -> None:
+            with busy_lock:
+                busy.discard(job_id)
+                if other is not None:
+                    compared[other] -= 1
+
+        # Take the job before reading it: a sidecar read while another step runs is stale once that step ends,
+        # and the first save() from it would drop that step's products, steps and commands.
         with busy_lock:
             if job_id in busy:
                 raise HTTPException(409, f"job {job_id!r} is already processing")
+            if compared[job_id]:
+                raise HTTPException(409, f"job {job_id!r} is being compared by another job's change")
+            if other in busy and other != job_id:
+                raise HTTPException(409, f"job {other!r} is already processing; compare against it once it is done")
             busy.add(job_id)
+            if other is not None:
+                compared[other] += 1
+        try:
+            j = store.open(job_id, create=creates)
+        except BaseException as exc:  # nothing runs, so nothing else would free the job
+            free()
+            if isinstance(exc, SurveyError):
+                raise HTTPException(404, str(exc)) from exc
+            raise
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
@@ -539,15 +575,13 @@ def create_app(
                 put("error", ErrorEvent(message=msg).model_dump(exclude_none=True))
             finally:
                 j.listeners.remove(put)
-                with busy_lock:
-                    busy.discard(job_id)
+                free()
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
         try:
             threading.Thread(target=work, name=f"survey-{job_id}-{step}", daemon=True).start()
         except BaseException:  # no thread, so work()'s finally never runs: free the job here or it is busy for good
-            with busy_lock:
-                busy.discard(job_id)
+            free()
             raise
 
         async def stream() -> AsyncIterator[str]:

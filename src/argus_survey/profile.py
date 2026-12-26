@@ -22,14 +22,22 @@ STEP = "profile"
 COLOURS = {"dtm": "#8a5a2b", "dsm": "#2e7d32", "chm": "#1565c0", "design": "#c62828"}
 
 
+# Bounds a float can hold but ticks can't be worked out for: past these the arithmetic overflows or underflows.
+TICK_MAX_BOUND = 1e300
+TICK_MIN_STEP = 1e-300
+
+
 def nice_ticks(lo: float, hi: float, target: int = 6) -> list[float]:
-    """Round tick positions covering [lo, hi]; none if either bound is not finite."""
-    if not (math.isfinite(lo) and math.isfinite(hi)):
+    """Round tick positions covering [lo, hi]; none if either bound is not finite, or the range can't be drawn
+    (a bound past ±1e300, or bounds within 1e-300 of zero and of each other)."""
+    if not (math.isfinite(lo) and math.isfinite(hi)) or max(abs(lo), abs(hi)) > TICK_MAX_BOUND:
         return []
     # a span below what the values can resolve (or none) is widened, so ticks are distinct numbers
     if hi - lo < max(abs(lo), abs(hi)) * 1e-9 or hi <= lo:
         hi = lo + max(1.0, abs(lo) * 1e-6)
     raw = (hi - lo) / target
+    if raw < TICK_MIN_STEP:
+        return []
     mag = 10 ** math.floor(math.log10(raw))
     step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
     start = math.floor(lo / step) * step

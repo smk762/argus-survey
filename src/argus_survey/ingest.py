@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import structlog
+from argus_cortex.hashing import sha256_file
 
 from argus_survey import crs as crs_mod
 from argus_survey.jobs import Job
@@ -43,13 +44,14 @@ from argus_survey.models import (
     DimStats,
     IngestRecord,
     InputRecord,
+    JobSidecar,
     SourceType,
     SurveyError,
     TransformOp,
 )
 from argus_survey.scale import scale_factors
 from argus_survey.tiling import untwine
-from argus_survey.tools import CommandSink, pdal_pipeline, run_json, sha256_file
+from argus_survey.tools import CommandSink, pdal_pipeline, run_json
 
 log = structlog.get_logger(__name__)
 
@@ -322,6 +324,8 @@ def ingest(
     if job.sidecar.ingest is not None and not force:
         raise SurveyError(f"job {job.id!r} is already ingested; use a new job id, or --force to redo it")
     files = expand_inputs(inputs)
+    crop_file = [crop] if crop is not None and crop.is_file() else []
+    _refuse_own_output(job, [*files, *crop_file], force=force)
     sink = job.sink
     with job.step(STEP):
         if force:
@@ -508,18 +512,32 @@ def _pipeline(
     return stages
 
 
+# What a --force re-ingest keeps: the job's identity and its command log (the provenance of every run, in order).
+KEPT_BY_RESET = {"schema_version", "job_id", "created_at", "updated_at", "package_version", "tools", "commands"}
+
+
 def _reset(job: Job) -> None:
     """Forget a previous ingest (and everything derived from it) before redoing it."""
     for product in job.sidecar.products.values():
         job.path(product.path).unlink(missing_ok=True)
-    job.sidecar.products = {}
-    job.sidecar.ingest = None
-    job.sidecar.crs = None
-    job.sidecar.inputs = []
-    job.sidecar.exports = []  # their files went with the products above
-    job.sidecar.warnings = []
-    job.sidecar.steps_done = []  # job.step marks ingest done again only when the redo succeeds
+    # Every other field describes the old dataset, one added later included; job.step marks ingest done again only
+    # when the redo succeeds.
+    blank = JobSidecar(job_id=job.id, package_version=job.sidecar.package_version)
+    for field in JobSidecar.model_fields.keys() - KEPT_BY_RESET:
+        setattr(job.sidecar, field, getattr(blank, field))
     job.save()
+
+
+def _refuse_own_output(job: Job, files: list[Path], *, force: bool) -> None:
+    """Refuse an input that this ingest would delete (a product, on ``--force``) or overwrite (the COPC)."""
+    doomed = {COPC_NAME, *(p.path for p in job.sidecar.products.values() if force)}
+    outputs = [path for name in sorted(doomed) if (path := job.path(name)).is_file()]
+    for f in files:
+        if any(f.samefile(out) for out in outputs):
+            raise SurveyError(
+                f"{f} is job {job.id!r}'s own output, which this ingest would replace; ingest it into a new job, or "
+                "copy it out of the job directory first"
+            )
 
 
 def info_report(path: Path) -> dict[str, Any]:
