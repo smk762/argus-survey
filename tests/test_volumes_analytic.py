@@ -154,3 +154,15 @@ def test_cutfill_design_extent_and_vertical_datum(tmp_path: Path) -> None:
     assert any("stated EPSG:5711" in w for w in job.sidecar.warnings)
     with pytest.raises(SurveyError, match="not supported"):
         cutfill(job, no_vertical, design_vertical="EPSG:5703")
+
+
+def test_a_dtm_keeps_its_own_grid_when_the_last_run_used_another(tmp_path: Path) -> None:
+    """`surfaces --res 1 --no-dtm` after the DTM was built at 0.5 m: the volume is still the DTM's."""
+    job = analytic_job(tmp_path, 0.5)
+    grid = job.sidecar.surfaces.grid
+    job.add_product("dtm", "dtm.tif", step="test", grid=grid.model_dump())
+    poly = square(tmp_path / "p.geojson", CX - 12, CY - 12, CX + 12, CY + 12)
+    before = volume(job, poly)
+    job.sidecar.surfaces = SurfacesReport(grid=GridSpec(origin_x=E0, origin_y=N0, res=1.0, width=60, height=60))
+    after = volume(job, poly)
+    assert after.res == 0.5 and after.zones == before.zones

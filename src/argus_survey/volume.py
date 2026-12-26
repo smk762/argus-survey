@@ -40,6 +40,7 @@ from argus_survey import rasters
 from argus_survey.jobs import Job
 from argus_survey.models import CrsRecord, GridSpec, SurveyError, VolumeReport, ZoneVolume
 from argus_survey.qa import raster_srs
+from argus_survey.surfaces import surface_grid, surface_void_percent
 from argus_survey.tools import CommandSink, run, run_json
 from argus_survey.vectors import allow_large_csv_fields, densify, read_polygons, wkt_bbox, wkt_rings, write_zones
 
@@ -343,7 +344,7 @@ def volume(
     if job.sidecar.surfaces is None:
         raise SurveyError("volume needs surfaces — run `argus-survey surfaces` first")
     src = job.product_path(surface, needed_by=STEP)
-    grid = job.sidecar.surfaces.grid
+    grid = surface_grid(job, surface)
     srs = raster_srs(job)
     sink = job.sink
     zones = read_polygons(polygon, srs, src_srs=polygon_srs, sink=sink, step=STEP)
@@ -422,9 +423,7 @@ def volume(
                 surface=f"{surface.upper()} (upper) vs base (lower)",
                 sign_convention="above = surface above base (stockpile volume); below = surface below base",
                 res=grid.res,
-                surface_void_percent={surface: job.sidecar.surfaces.surfaces[surface].void_percent}
-                if surface in job.sidecar.surfaces.surfaces
-                else {},
+                surface_void_percent=surface_void_percent(job, surface),
                 method=METHOD,
                 zones=results,
                 resampled=resampled,
@@ -470,7 +469,7 @@ def cutfill(
     if job.sidecar.surfaces is None:
         raise SurveyError("cutfill needs surfaces — run `argus-survey surfaces` first")
     src = job.product_path(surface, needed_by=step)
-    grid = job.sidecar.surfaces.grid
+    grid = surface_grid(job, surface)
     srs = raster_srs(job)
     sink = job.sink
     work = job.path(".cutfill-work")
@@ -503,9 +502,7 @@ def cutfill(
                 sign_convention="above = FILL (design above existing surface: material to bring in); "
                 "below = CUT (existing surface above design: material to remove); net = fill − cut",
                 res=grid.res,
-                surface_void_percent={surface: job.sidecar.surfaces.surfaces[surface].void_percent}
-                if surface in job.sidecar.surfaces.surfaces
-                else {},
+                surface_void_percent=surface_void_percent(job, surface),
                 method=METHOD,
                 zones=results,
                 resampled=resampled,

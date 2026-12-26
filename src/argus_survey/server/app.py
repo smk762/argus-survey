@@ -30,6 +30,7 @@ import json
 import os
 import re
 import threading
+from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -132,11 +133,11 @@ class PathRedactor:
         return self._pattern.sub(lambda m: self._names[m.group(0)], s) if self._pattern else s
 
     def __call__(self, value: Any) -> Any:
-        """*value* (JSON-shaped: dicts, lists, strings, numbers) with both roots rewritten in every string."""
+        """*value* (JSON-shaped: dicts, lists, strings, numbers) with both roots rewritten in every string, keys too."""
         if isinstance(value, str):
             return self.text(value)
         if isinstance(value, dict):
-            return {k: self(v) for k, v in value.items()}
+            return {self(k): self(v) for k, v in value.items()}
         if isinstance(value, list):
             return [self(v) for v in value]
         return value
@@ -162,7 +163,8 @@ def create_app(
     data_root = config.data_dir(data_dir)
     store = JobStore(config.jobs_dir(jobs_dir))
     public = PathRedactor({"$SURVEY_DATA_DIR": data_root, "$SURVEY_JOBS_DIR": store.root})
-    busy: set[str] = set()
+    busy: set[str] = set()  # jobs a step is writing
+    compared: Counter[str] = Counter()  # jobs a change is reading as its other epoch
     busy_lock = threading.Lock()
 
     app = FastAPI(
@@ -513,17 +515,32 @@ def create_app(
             raise HTTPException(422, str(exc)) from exc
         if not is_safe_id(job_id):
             raise HTTPException(400, f"invalid job id {job_id!r}")
+        # A change also reads the other epoch's sidecar and rasters, so no step may rewrite that job meanwhile.
+        # Several changes may read one baseline at once.
+        other = parsed.against if isinstance(parsed, ChangeBody) else None
+
+        def free() -> None:
+            with busy_lock:
+                busy.discard(job_id)
+                if other is not None:
+                    compared[other] -= 1
+
         # Take the job before reading it: a sidecar read while another step runs is stale once that step ends,
         # and the first save() from it would drop that step's products, steps and commands.
         with busy_lock:
             if job_id in busy:
                 raise HTTPException(409, f"job {job_id!r} is already processing")
+            if compared[job_id]:
+                raise HTTPException(409, f"job {job_id!r} is being compared by another job's change")
+            if other in busy and other != job_id:
+                raise HTTPException(409, f"job {other!r} is already processing; compare against it once it is done")
             busy.add(job_id)
+            if other is not None:
+                compared[other] += 1
         try:
             j = store.open(job_id, create=creates)
         except BaseException as exc:  # nothing runs, so nothing else would free the job
-            with busy_lock:
-                busy.discard(job_id)
+            free()
             if isinstance(exc, SurveyError):
                 raise HTTPException(404, str(exc)) from exc
             raise
@@ -558,15 +575,13 @@ def create_app(
                 put("error", ErrorEvent(message=msg).model_dump(exclude_none=True))
             finally:
                 j.listeners.remove(put)
-                with busy_lock:
-                    busy.discard(job_id)
+                free()
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
         try:
             threading.Thread(target=work, name=f"survey-{job_id}-{step}", daemon=True).start()
         except BaseException:  # no thread, so work()'s finally never runs: free the job here or it is busy for good
-            with busy_lock:
-                busy.discard(job_id)
+            free()
             raise
 
         async def stream() -> AsyncIterator[str]:
