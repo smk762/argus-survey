@@ -6,12 +6,6 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-- **The image honours `SURVEY_DATA_DIR` and `SURVEY_JOBS_DIR` again.** It set the renamed `ARGUS_SURVEY_DATA_DIR` and
-  `ARGUS_SURVEY_JOBS_DIR` itself, which win over the old names, so `docker run -e SURVEY_JOBS_DIR=/mnt/jobs` was
-  ignored (with only a log line) and jobs were written inside the container. The image now sets
-  `ARGUS_SURVEY_DEFAULT_DATA_DIR` and `ARGUS_SURVEY_DEFAULT_JOBS_DIR`, which any value you give wins over.
-
 ## [0.5.0] - 2026-12-26
 
 ### Changed
@@ -32,7 +26,9 @@ All notable changes to this project are documented here. The format follows
   Every survey variable is declared in `argus_survey.declared` and read through `Setting.get()`, so the suite file
   works for all of them, and `.env.example` is generated from the declarations (CI checks it). `SURVEY_DATA_DIR`,
   `SURVEY_JOBS_DIR`, `SURVEY_ALLOW_PROCESS`, `SURVEY_CORS_ORIGINS` and `SURVEY_WORKERS` are now `ARGUS_SURVEY_*`.
-  **The old names still work** and log a deprecation once; compose falls back to them on the host too. Compose's
+  **The old names still work** and log a deprecation once; compose falls back to them on the host too. The image sets
+  its own directories as `ARGUS_SURVEY_DEFAULT_DATA_DIR` and `ARGUS_SURVEY_DEFAULT_JOBS_DIR`, so a value you give
+  under either name wins over them. Compose's
   own `SURVEY_IN_HOST`, `SURVEY_JOBS_HOST`, `SURVEY_BIND`, `SURVEY_PORT`, `SURVEY_IMAGE` and `SURVEY_VERSION` keep
   their names, and so do the `$SURVEY_DATA_DIR` / `$SURVEY_JOBS_DIR` placeholders the API writes into paths
   (clients read them).
