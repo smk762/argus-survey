@@ -26,7 +26,9 @@ All notable changes to this project are documented here. The format follows
   Every survey variable is declared in `argus_survey.declared` and read through `Setting.get()`, so the suite file
   works for all of them, and `.env.example` is generated from the declarations (CI checks it). `SURVEY_DATA_DIR`,
   `SURVEY_JOBS_DIR`, `SURVEY_ALLOW_PROCESS`, `SURVEY_CORS_ORIGINS` and `SURVEY_WORKERS` are now `ARGUS_SURVEY_*`.
-  **The old names still work** and log a deprecation once; compose falls back to them on the host too. Compose's
+  **The old names still work** and log a deprecation once; compose falls back to them on the host too. The image sets
+  its own directories as `ARGUS_SURVEY_DEFAULT_DATA_DIR` and `ARGUS_SURVEY_DEFAULT_JOBS_DIR`, so a value you give
+  under either name wins over them. Compose's
   own `SURVEY_IN_HOST`, `SURVEY_JOBS_HOST`, `SURVEY_BIND`, `SURVEY_PORT`, `SURVEY_IMAGE` and `SURVEY_VERSION` keep
   their names, and so do the `$SURVEY_DATA_DIR` / `$SURVEY_JOBS_DIR` placeholders the API writes into paths
   (clients read them).
@@ -51,9 +53,11 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - **Volumes, cut/fill and change use the grid their raster was built on.** After `surfaces` was re-run for only some
   surfaces at another `--res`, they read the older raster with the new run's grid, which could give a volume of the
-  wrong area with no error. **Volumes and changes worked out after such a re-run should be run again.** A surfaces run
-  that fails part-way now leaves no product for the rasters it was rebuilding, instead of a new raster under the old
-  record.
+  wrong area with no error. **Volumes, cut/fills and changes worked out after such a re-run should be run again.** A
+  new change replaces the old one, but a new volume or cut/fill is added beside it: the wrong figures stay in
+  `job.json` and are still listed, first, in `report.html`. For a report without them, redo the job from
+  `ingest --force` or in a new job. A surfaces run that fails part-way now leaves no product for the rasters it was
+  rebuilding, instead of a new raster under the old record.
 - **`ingest --force` forgets every result of the previous dataset.** QA, ground, surfaces, contours, volumes, changes,
   accuracy, profiles and timings stayed in `job.json` and were read as current (ground's density area, the LoD from
   accuracy, the report). The command log is kept.
