@@ -45,7 +45,12 @@ JOB_PATH_WRITE = re.compile(r"""job\.path\([^)]*\)\.(write_text|write_bytes)\(""
 
 
 def _requirement_name(req: str) -> str:
-    return re.split(r"[<>=\[\s]", req, maxsplit=1)[0].strip().lower()
+    return re.split(r"[<>=!~(\[;\s]", req, maxsplit=1)[0].strip().lower()
+
+
+@pytest.mark.parametrize("requirement", ["foo!=1.0", "foo~=1.0", "foo(>=1.0)", "foo; python_version < '3.13'"])
+def test_requirement_name_stops_at_every_specifier_start(requirement: str) -> None:
+    assert _requirement_name(requirement) == "foo"
 
 
 def test_pip_dependencies_stay_on_the_allowed_list() -> None:
