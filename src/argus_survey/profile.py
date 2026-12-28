@@ -12,6 +12,8 @@ import html
 import math
 from pathlib import Path
 
+from argus_cortex.fs import write_atomic
+
 from argus_survey import rasters
 from argus_survey.jobs import Job
 from argus_survey.models import ProfileReport, SurveyError
@@ -156,9 +158,7 @@ def profile(
         crs = job.sidecar.crs
         assert crs is not None
         vlabel = f"Height (m, {crs.vertical.name if crs.vertical else 'unknown datum'})"
-        job.path("profile.svg").write_text(
-            svg(f"Profile: {name}", [p[0] for p in pts], series, vlabel), encoding="utf-8"
-        )
+        write_atomic(job.path("profile.svg"), svg(f"Profile: {name}", [p[0] for p in pts], series, vlabel))
         report = ProfileReport(
             line=name, length_m=round(pts[-1][0], 3), step_m=step, samples=len(pts), surfaces=available
         )

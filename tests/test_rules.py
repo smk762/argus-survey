@@ -40,6 +40,37 @@ def test_no_binary_files_under_tests() -> None:
     assert not binary, f"binary files committed under tests/: {binary}"
 
 
+ALLOWED_RUNTIME = {"argus-cortex", "pydantic", "structlog", "typer", "rich", "fastapi", "uvicorn"}
+JOB_PATH_WRITE = re.compile(r"""job\.path\([^)]*\)\.(write_text|write_bytes)\(""")
+
+
+def _requirement_name(req: str) -> str:
+    return re.split(r"[<>=\[\s]", req, maxsplit=1)[0].strip().lower()
+
+
+def test_pip_dependencies_stay_on_the_allowed_list() -> None:
+    """CLAUDE.md: ask before adding a pip dependency beyond this list (or a network fetch in the server)."""
+    proj = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    names = {_requirement_name(r) for r in proj["project"]["dependencies"]}
+    for extra, reqs in proj["project"].get("optional-dependencies", {}).items():
+        if extra == "dev":
+            continue
+        names.update(_requirement_name(r) for r in reqs)
+    extra = names - ALLOWED_RUNTIME
+    assert not extra, f"undeclared pip dependencies: {sorted(extra)}"
+
+
+def test_job_products_are_not_written_in_place() -> None:
+    """A crash or full disk must not leave a half-written report at the product path (cortex write_atomic)."""
+    hits = [
+        f"{p.relative_to(ROOT)}:{i}"
+        for p in sorted((ROOT / "src").rglob("*.py"))
+        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+        if JOB_PATH_WRITE.search(line)
+    ]
+    assert not hits, f"job.path(...).write_text/bytes (use write_atomic): {hits}"
+
+
 def test_no_python_gis_bindings_in_the_lock() -> None:
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     names = {p["name"].lower() for p in lock.get("package", [])}
@@ -147,8 +178,18 @@ def top_level_permission_problems(text: str) -> list[str]:
     top = re.search(r"^permissions:([^\n]*\n?(?:[ \t]+[^\n]*\n?|[ \t]*\n)*)", text, re.M)
     if not top:
         return ["no top-level permissions block"]
-    value = re.sub(r"(?:^|(?<=\s))#[^\n]*", "", top.group(1), flags=re.M).strip()
-    scopes = re.findall(r"([\w-]+)\s*:\s*([\w-]+)", value)  # a block map and a `{...}` flow map alike
+    value, end = top.group(1), top.end(1)
+    if "{" in value and "}" not in value:
+        extra: list[str] = []
+        for line in text[end:].splitlines(True):
+            extra.append(line)
+            if "}" in line:
+                break
+        value += "".join(extra)
+    value = re.sub(r"(?:^|(?<=\s))#[^\n]*", "", value, flags=re.M).strip()
+    scopes = re.findall(
+        r"([\w-]+)\s*:\s*(?:!!\w+\s+)?([\w-]+)", value
+    )  # a block map, a `{...}` flow map, `!!str write`
     if not scopes and value and not re.fullmatch(r"\{\s*\}?", value):
         return [f"top-level permissions: {value}"]  # `write-all`, `read-all`, or nothing this can read
     return [f"top-level {scope}: write" for scope, access in scopes if access == "write"]
@@ -551,6 +592,9 @@ def test_a_flow_map_that_only_reads_is_least_privilege(value: str) -> None:
         "\n  contents : write",
         "\n  contents : 'write'",
         '\n  "contents" : "write"  # why',
+        "{\ncontents: write\n}",
+        "{\ncontents: !!str write\n}",
+        "\n  contents: !!str write",
     ],
 )
 def test_a_write_scope_is_seen_however_the_map_is_written(value: str) -> None:

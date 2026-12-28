@@ -41,6 +41,7 @@ import math
 import statistics
 from pathlib import Path
 
+from argus_cortex.fs import write_atomic
 from argus_cortex.hashing import sha256_file
 
 from argus_survey import crs as crs_mod
@@ -386,7 +387,7 @@ def accuracy(
             notes=notes,
         )
         job.sidecar.accuracy = report
-        job.path("accuracy.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        write_atomic(job.path("accuracy.json"), report.model_dump_json(indent=2))
         with job.path("accuracy_residuals.csv").open("w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
             w.writerow(["id", "group", "x", "y", "z_check", "z_surface", "residual", "excluded", "description"])

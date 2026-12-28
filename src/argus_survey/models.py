@@ -93,9 +93,6 @@ class FileRef(_Model):
     size: int
 
 
-Units = Literal["metre", "US survey foot", "foot"]
-
-
 # ── CRS ────────────────────────────────────────────────────────────────────────
 
 

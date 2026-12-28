@@ -38,6 +38,7 @@ from argus_cortex.hashing import sha256_file
 from argus_survey import crs as crs_mod
 from argus_survey.jobs import Job
 from argus_survey.models import (
+    SIDECAR_NAME,
     Bounds3D,
     CloudSummary,
     CrsRecord,
@@ -520,6 +521,14 @@ def _reset(job: Job) -> None:
     """Forget a previous ingest (and everything derived from it) before redoing it."""
     for product in job.sidecar.products.values():
         job.path(product.path).unlink(missing_ok=True)
+    # A failed surfaces re-run can leave dtm.tif with no product record; those must go too.
+    for path in list(job.dir.iterdir()):
+        if path.name == SIDECAR_NAME or path.name.startswith("."):
+            continue
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
     # Every other field describes the old dataset, one added later included; job.step marks ingest done again only
     # when the redo succeeds.
     blank = JobSidecar(job_id=job.id, package_version=job.sidecar.package_version)

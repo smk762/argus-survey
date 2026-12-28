@@ -35,6 +35,17 @@ def test_resolve_under_root_accepts_absolute_inside(tmp_path: Path) -> None:
     assert config.resolve_under_root(tmp_path, str(inside)) == inside.resolve()
 
 
+def test_resolve_under_root_refuses_a_backslash(tmp_path: Path) -> None:
+    with pytest.raises(SurveyError):
+        config.resolve_under_root(tmp_path, r"a\b.laz")
+
+
+def test_compose_passes_workers_and_the_image_version() -> None:
+    text = (Path(__file__).resolve().parents[1] / "compose.yaml").read_text(encoding="utf-8")
+    assert "ARGUS_SURVEY_WORKERS:" in text
+    assert "VERSION: ${SURVEY_VERSION:-}" in text
+
+
 @pytest.mark.parametrize(("value", "expected"), [("1", True), ("yes", True), ("ON", True), ("0", False), ("", False)])
 def test_process_allowed(monkeypatch: pytest.MonkeyPatch, value: str, expected: bool) -> None:
     monkeypatch.setenv(config.ENV_ALLOW_PROCESS, value)

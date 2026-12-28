@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import structlog
+from argus_cortex.fs import write_atomic
 
 from argus_survey import grid as grid_mod
 from argus_survey import rasters, tiling
@@ -388,7 +389,7 @@ def qa(job: Job, *, density_res: float = 1.0, min_density: float | None = None, 
             gaps=gaps,
             tiles=len(tile_plan.tiles),
         )
-        job.path("qa.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        write_atomic(job.path("qa.json"), report.model_dump_json(indent=2))
         job.sidecar.qa = report
         job.add_product("qa", "qa.json", step=STEP, description="QA figures (JSON)")
         job.add_product(

@@ -203,6 +203,15 @@ def test_inline_products_are_sandboxed(roots, kind: str, name: str, body: str) -
     assert r.headers["x-content-type-options"] == "nosniff"
 
 
+def test_a_missing_job_404_does_not_name_the_hosts_jobs_dir(roots) -> None:  # type: ignore[no-untyped-def]
+    """INVARIANTS.md: API responses name files under $SURVEY_JOBS_DIR, never the host path."""
+    _, jobs = roots
+    r = client(roots, False).get("/jobs/nope")
+    assert r.status_code == 404
+    detail = r.json()["detail"]
+    assert str(jobs) not in detail and "$SURVEY_JOBS_DIR" in detail and "nope" in detail
+
+
 def test_the_api_names_files_under_the_roots_not_the_hosts_layout(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     """job.json keeps exact paths (provenance); GET /jobs/{id} and SSE frames show $SURVEY_DATA_DIR / $SURVEY_JOBS_DIR."""
     from datetime import UTC, datetime

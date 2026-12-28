@@ -13,10 +13,8 @@ registered with their SHA256, and :meth:`Job.step` times a step into the sidecar
 from __future__ import annotations
 
 import json
-import os
 import threading
 import time
-import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -24,7 +22,7 @@ from typing import Any
 
 import structlog
 from argus_cortex import utc_now
-from argus_cortex.fs import PathRefused, safe_join, safe_name
+from argus_cortex.fs import PathRefused, is_safe_name, safe_join, write_atomic
 from argus_cortex.hashing import sha256_file
 from pydantic import ValidationError
 
@@ -47,12 +45,8 @@ log = structlog.get_logger(__name__)
 
 def is_safe_id(value: str) -> bool:
     """One path segment: starts alphanumeric, then letters, digits, ``.``, ``_`` or ``-`` (argus-cortex's
-    :func:`~argus_cortex.fs.safe_name`, which matches the whole string, so a trailing newline is refused)."""
-    try:
-        safe_name(value)
-    except PathRefused:
-        return False
-    return True
+    :func:`~argus_cortex.fs.is_safe_name`, which matches the whole string, so a trailing newline is refused)."""
+    return is_safe_name(value)
 
 
 def require_safe_id(value: str, label: str = "job id") -> str:
@@ -62,7 +56,7 @@ def require_safe_id(value: str, label: str = "job id") -> str:
 
 
 def save_sidecar(job_dir: Path, sidecar: JobSidecar) -> Path:
-    """Write ``job.json`` atomically: a temp file unique to this call, then ``os.replace``.
+    """Write ``job.json`` atomically (:func:`argus_cortex.fs.write_atomic`).
 
     Raises :class:`SurveyError`, leaving the file as it was, when the record would not load again. JSON has no
     NaN or infinity (both are written as ``null``) and no undecodable file names, and a job whose ``job.json``
@@ -78,15 +72,7 @@ def save_sidecar(job_dir: Path, sidecar: JobSidecar) -> Path:
     except ValueError as exc:  # pydantic's serialization error: text that is not Unicode
         raise SurveyError(f"{path} not written: {exc}") from exc
     job_dir.mkdir(parents=True, exist_ok=True)
-    # unique per call (two threads of one process must never share it); mkstemp would make it 0600
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-    try:
-        with tmp.open("x", encoding="utf-8") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    write_atomic(path, text)  # 0600, fsynced, never a half-written job.json
     return path
 
 
@@ -219,9 +205,16 @@ class Job:
 
     def drop_products(self, *kinds: str) -> None:
         """Forget *kinds* and delete their files. The record goes first, so ``job.json`` never names a file that is
-        gone or half rewritten."""
+        gone or half rewritten. Surface table rows for those kinds go with them, so a failed re-run cannot keep
+        showing the old grid and void %."""
+        gone = set(kinds)
         with self._lock:
             dropped = [p for k in kinds if (p := self.sidecar.products.pop(k, None)) is not None]
+            surfaces = self.sidecar.surfaces
+            if surfaces is not None:
+                kept = {k: r for k, r in surfaces.surfaces.items() if k not in gone}
+                if kept != surfaces.surfaces:
+                    self.sidecar.surfaces = None if not kept else surfaces.model_copy(update={"surfaces": kept})
             self.save()
         for product in dropped:
             self.path(product.path).unlink(missing_ok=True)

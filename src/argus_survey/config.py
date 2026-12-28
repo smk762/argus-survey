@@ -1,27 +1,25 @@
-"""Environment configuration — the ``SURVEY_*`` knobs and the path roots.
+"""Environment configuration — the ``ARGUS_SURVEY_*`` knobs and the path roots.
 
 Every caller-supplied path that reaches the HTTP API is resolved under
-``ARGUS_SURVEY_DATA_DIR`` (:func:`resolve_under_root`, ported from argus-atlas): a
-relative path is joined under the root, an absolute path must already lie
-inside it, and anything that escapes — ``..``, a symlink out — is refused.
+``ARGUS_SURVEY_DATA_DIR`` (:func:`resolve_under_root`, cortex
+:func:`argus_cortex.fs.safe_join`): a relative path is joined under the root, an
+absolute path must already lie inside it, and anything that escapes — ``..``, a
+symlink out, a backslash — is refused. ``~`` is not expanded.
 """
 
 from __future__ import annotations
 
-import errno
 import os
 from pathlib import Path
 
+from argus_cortex.fs import PathRefused, safe_join
 from argus_cortex.settings import Setting
 
 from argus_survey import declared
 from argus_survey.declared import ALLOW_PROCESS, CORS_ORIGINS, DATA_DIR, JOBS_DIR
 from argus_survey.models import SurveyError
 
-ENV_DATA_DIR = DATA_DIR.name
-ENV_JOBS_DIR = JOBS_DIR.name
 ENV_ALLOW_PROCESS = ALLOW_PROCESS.name
-ENV_CORS_ORIGINS = CORS_ORIGINS.name
 
 DEFAULT_DATA_DIR = "./data/in"
 DEFAULT_JOBS_DIR = "./data/jobs"
@@ -31,9 +29,6 @@ DEFAULT_PORT = 8107
 # Same spellings argus_cortex.server.env_flag accepts. Duplicated rather than imported
 # because cortex's server module needs starlette, which a CLI-only install does not have.
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
-
-# A path still changing after this many passes is refused.
-_MAX_RESOLVE_PASSES = 40
 
 
 def _env_path(
@@ -70,34 +65,16 @@ def process_allowed(override: bool | None = None) -> bool:
     return (ALLOW_PROCESS.get() or "").lower() in _TRUTHY
 
 
-def _resolved(path: Path) -> Path:
-    """*path* resolved until it stops changing, so the caller checks the place the path really names."""
-    for _ in range(_MAX_RESOLVE_PASSES):
-        again = path.resolve()
-        if again == path:
-            return path
-        path = again
-    raise OSError(errno.ELOOP, "path does not settle", str(path))
-
-
 def resolve_under_root(root: Path, candidate: str, label: str = "path") -> Path:
     """Resolve *candidate* under *root*, refusing anything that escapes it.
 
     Relative paths are joined under the root; absolute paths are accepted only
-    when they already lie inside it. Symlinks are resolved before the check, so
-    a link out of the root is refused too. A path that cannot be resolved (``~user``
-    for a user that does not exist, say) is refused the same way.
+    when they already lie inside it (or *are* the root). Symlinks are resolved
+    before the check. Backslashes are refused; ``~`` is not expanded.
     """
     if not candidate or "\x00" in candidate:
         raise SurveyError(f"invalid {label}")
-    root_resolved = root.expanduser().resolve()
     try:
-        given = Path(candidate).expanduser()
-        full = _resolved(given if given.is_absolute() else root_resolved / given)
-    except (OSError, RuntimeError) as exc:
-        # ``expanduser`` and (before Python 3.13) ``Path.resolve`` raise RuntimeError for a path they cannot
-        # work out: a refusal like any other, not a crash.
-        raise SurveyError(f"invalid {label} {candidate!r}: it cannot be resolved") from exc
-    if full != root_resolved and root_resolved not in full.parents:
-        raise SurveyError(f"{label} {candidate!r} escapes the configured root {root}")
-    return full
+        return safe_join(root, candidate, allow_absolute=True, allow_root=True, label=label)
+    except PathRefused as exc:
+        raise SurveyError(f"{label} {candidate!r} escapes the configured root {root}") from exc

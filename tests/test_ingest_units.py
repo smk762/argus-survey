@@ -90,6 +90,19 @@ def test_reset_forgets_every_step_including_ingest(tmp_path) -> None:  # type: i
     assert not (job.dir / "points.copc.laz").exists()
 
 
+def test_reset_removes_unrecorded_rasters(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A failed surfaces re-run can leave dtm.tif with no product record; --force must still delete it."""
+    from argus_survey.ingest import _reset
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(tmp_path).open("x", create=True)
+    (job.dir / "dtm.tif").write_bytes(b"leftover")
+    (job.dir / ".drawn.geojson").write_text("{}", encoding="utf-8")
+    _reset(job)
+    assert not (job.dir / "dtm.tif").exists()
+    assert (job.dir / ".drawn.geojson").is_file()
+
+
 def test_reset_keeps_no_result_of_the_previous_dataset(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """Later steps read these as current: ground's density area, change's LoD, the report's sections."""
     from argus_survey.ingest import KEPT_BY_RESET, _reset

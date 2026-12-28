@@ -43,12 +43,6 @@
  ],
  "entries": [
   {
-   "rule": "cortex-fs-copy",
-   "path": "src/argus_survey/config.py",
-   "text": "def resolve_under_root(root: Path, candidate: str, label: str = \"path\") -> Path:",
-   "count": 1
-  },
-  {
    "rule": "dockerfile-user-copy",
    "path": "tests/test_rules.py",
    "text": "elif words[0].upper() == \"USER\" and len(words) > 1:",
