@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -49,9 +51,29 @@ DOCKERFILE = Path(__file__).parent.parent / "Dockerfile"
 
 def image_env() -> dict[str, str]:
     """The ``ARGUS_SURVEY_*`` / ``SURVEY_*`` variables the image sets."""
-    text = DOCKERFILE.read_text(encoding="utf-8").replace("\\\n", " ")
-    env = " ".join(re.findall(r"^ENV (.+)$", text, re.MULTILINE))
-    return dict(re.findall(r"\b((?:ARGUS_)?SURVEY_\w+)=(\S+)", env))
+    # Docker drops comment lines, even inside a continued instruction, before it joins the lines
+    text = re.sub(r"^[ \t]*#.*\n", "", DOCKERFILE.read_text(encoding="utf-8"), flags=re.M).replace("\\\n", " ")
+    # shlex reads quotes as Docker does, so a quoted value keeps its spaces and loses the quotes
+    pairs = (
+        word.partition("=") for line in re.findall(r"^[ \t]*ENV[ \t]+(.+)$", text, re.M) for word in shlex.split(line)
+    )
+    return {name: value for name, sep, value in pairs if sep and re.fullmatch(r"(?:ARGUS_)?SURVEY_\w+", name)}
+
+
+def test_image_env_reads_quoted_and_indented_instructions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A later ``ENV`` reader that drops either would let the defaults tests pass on half the image's variables."""
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(
+        "FROM x\n  ENV SURVEY_NAME=\"Site survey\" \\\n    # the surveyor's own\n    ARGUS_SURVEY_DEFAULT_JOBS_DIR='/data/my jobs'\n"
+        "\tENV ARGUS_SURVEY_DEFAULT_DATA_DIR=/data/in OTHER=1\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys.modules[__name__], "DOCKERFILE", dockerfile)
+    assert image_env() == {
+        "SURVEY_NAME": "Site survey",
+        "ARGUS_SURVEY_DEFAULT_JOBS_DIR": "/data/my jobs",
+        "ARGUS_SURVEY_DEFAULT_DATA_DIR": "/data/in",
+    }
 
 
 @pytest.fixture()
