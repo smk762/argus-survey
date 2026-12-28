@@ -160,3 +160,8 @@ def test_refuse_own_output_skips_nonexistent_input(tmp_path) -> None:  # type: i
     # A non-existent input must not crash
     missing = tmp_path / "does_not_exist.laz"
     _refuse_own_output(job, [missing], force=False)
+    # A hard link to the output is the output, under another name
+    linked = tmp_path / "linked.laz"
+    linked.hardlink_to(copc)
+    with pytest.raises(SurveyError, match="own output"):
+        _refuse_own_output(job, [linked], force=False)
