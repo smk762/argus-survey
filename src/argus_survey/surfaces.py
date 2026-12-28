@@ -3,7 +3,7 @@
 - **DTM**: ground (class 2), IDW within ``r = res·√2`` of each cell centre
   (PDAL's radius); a cell with no ground point that close stays a void.
 - **DSM**: IDW of the top surface by default — first returns for LiDAR, all
-  points for photogrammetry, noise (class 7) excluded. Unbiased on smooth
+  points for photogrammetry, noise (class 7) excluded once ``ground`` has run. Unbiased on smooth
   surfaces such as stockpiles. ``dsm_method="max"`` gives the highest point per
   cell instead (``binmode``: a point lands in exactly one cell), which suits
   roof edges and canopy but reads high on any slope by about slope × res/2 — a
@@ -134,6 +134,22 @@ def surface_void_percent(job: Job, kind: str) -> dict[str, float]:
     return {kind: record.void_percent} if record else {}
 
 
+def _with_kept_records(job: Job, report: SurfacesReport) -> SurfacesReport:
+    """*report* plus the records of the surfaces an earlier run built and this one left in place.
+
+    ``grid`` stays this run's; each product's own is in its ``meta`` (:func:`surface_grid`). The resolution warning
+    is about DTM cells, so it stays with the DTM it was worked out for.
+    """
+    previous = job.sidecar.surfaces
+    if previous is None:
+        return report
+    records = {**{k: r for k, r in previous.surfaces.items() if k in job.sidecar.products}, **report.surfaces}
+    update: dict[str, Any] = {"surfaces": {k: records[k] for k in ("dtm", "dsm", "chm") if k in records}}
+    if "dtm" in records and "dtm" not in report.surfaces:
+        update["resolution_warning"] = previous.resolution_warning
+    return report.model_copy(update=update)
+
+
 def surfaces(
     job: Job,
     *,
@@ -156,7 +172,9 @@ def surfaces(
     ingest = job.sidecar.ingest
     assert ingest is not None
     copc = job.product_path("copc", needed_by=STEP)
-    classified = job.product_path("classified", needed_by="DTM/CHM") if (dtm or chm) else None
+    # DTM and CHM need it; a DSM takes it whenever there is one, so its noise is excluded whatever else is built
+    use_classified = dtm or chm or "classified" in job.sidecar.products
+    classified = job.product_path("classified", needed_by="DTM/CHM") if use_classified else None
     bounds = Bounds3D(**job.sidecar.products["copc"].meta["bounds"])
     grid = grid_mod.snap(bounds, res)
     sink = job.sink
@@ -210,6 +228,8 @@ def surfaces(
             pdal_pipeline(stages, step=STEP, sink=sink, stream=True)
             used = "first returns" if lidar else "all points (no reliable return numbering)"
             used += ", noise excluded" if classified else ""
+            if classified is None:
+                job.warn("DSM noise not excluded: the job has no classified cloud (run `argus-survey ground` first)")
             jobs.append(("dsm", path, dsm_method, used, radius if dsm_method == "idw" else None))
 
         if chm:
@@ -330,6 +350,6 @@ def surfaces(
                 "hillshade", "hillshade.tif", step=STEP, description="Multidirectional hillshade of the DTM"
             )
 
-        job.sidecar.surfaces = report
+        job.sidecar.surfaces = _with_kept_records(job, report)
         job.save()
     return report

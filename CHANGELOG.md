@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A DSM built on its own now excludes noise.** `surfaces --no-dtm --no-chm` read the unclassified cloud even when
+  the job had a classified one, so class 7 points reached the DSM. It now uses the classified cloud whenever there is
+  one, and warns when there is none.
+- **A partial `surfaces` re-run keeps the records of the surfaces it leaves.** Rebuilding only the CHM, say, erased the
+  method, void % and statistics of the DTM and DSM still in the job, so the report dropped them. `job.json` now keeps
+  them, and the report gives each surface's grid when they differ. `surfaces.grid` is still the last run's; each
+  product's own grid is in `products[kind].meta.grid`.
+- **A broken progress listener no longer breaks the step it watches.** Logging the listener's failure itself raised a
+  `TypeError`, which aborted the step or replaced its own error.
+
 ## [0.5.0] - 2026-12-26
 
 ### Changed

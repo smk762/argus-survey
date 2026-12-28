@@ -149,7 +149,7 @@ class Job:
             try:
                 listener(event, data)
             except Exception:  # a broken listener must never break a survey step
-                log.warning("job.listener_failed", job=self.id, event=event, exc_info=True)
+                log.warning("job.listener_failed", job=self.id, frame=event, exc_info=True)  # structlog owns `event`
 
     @property
     def id(self) -> str:

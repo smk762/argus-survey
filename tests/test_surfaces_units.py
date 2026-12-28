@@ -7,10 +7,11 @@ from pathlib import Path
 import pytest
 
 from argus_survey import change as change_mod
+from argus_survey import report as report_mod
 from argus_survey import surfaces as surfaces_mod
 from argus_survey import volume as volume_mod
 from argus_survey.jobs import Job, JobStore
-from argus_survey.models import CrsRecord, IngestRecord, RasterStats, SurveyError
+from argus_survey.models import CrsRecord, GroundReport, IngestRecord, RasterStats, SurveyError
 from argus_survey.surfaces import surface_grid, surfaces
 
 ZONE = "POLYGON((1 1,3 1,3 3,1 3,1 1))"
@@ -110,3 +111,45 @@ def test_a_failed_re_run_leaves_no_record_of_the_raster_it_overwrote(make, monke
     with pytest.raises(SurveyError, match="no 'dtm' product"):
         volume_mod.volume(job, Path("pile.geojson"))
     assert surface_grid(job, "dsm").res == 0.5
+
+
+def test_a_dsm_on_its_own_excludes_noise_when_the_job_is_classified(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    job = make("a")
+    ran: list[list[dict]] = []
+    written = surfaces_mod.pdal_pipeline
+
+    def record(stages, **kw):  # type: ignore[no-untyped-def]
+        ran.append(stages)
+        written(stages, **kw)
+
+    monkeypatch.setattr(surfaces_mod, "pdal_pipeline", record)
+    report = surfaces(job, res=0.5, dtm=False, chm=False)
+    assert ran[-1][0]["filename"] == str(job.path("classified.laz"))
+    assert {"type": "filters.range", "limits": "Classification![7:7]"} in ran[-1]
+    assert "noise excluded" in report.surfaces["dsm"].method
+    assert not job.sidecar.warnings
+
+    job.drop_products("classified")
+    surfaces(job, res=0.5, dtm=False, chm=False)
+    assert ran[-1][0]["filename"] == str(job.path("copc.laz"))
+    assert any("noise not excluded" in w for w in job.sidecar.warnings)
+
+
+def test_a_partial_re_run_keeps_the_records_of_the_surfaces_it_leaves(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    job = make("a")
+    job.sidecar.ground = GroundReport.model_construct(ground_density=1.0, ground_spacing=1.0)
+    surfaces(job, res=0.5, chm=False)
+    first = job.sidecar.surfaces
+    assert first is not None and first.resolution_warning
+
+    report = surfaces(job, res=2.0, dtm=False, chm=False)
+    assert list(report.surfaces) == ["dsm"]  # what this run built
+    kept = job.sidecar.surfaces
+    assert kept is not None and list(kept.surfaces) == ["dtm", "dsm"]
+    assert kept.surfaces["dtm"] == first.surfaces["dtm"] and kept.surfaces["dsm"] == report.surfaces["dsm"]
+    assert kept.resolution_warning == first.resolution_warning
+
+    monkeypatch.setattr(report_mod, "thumbnail", lambda *_a, **_kw: None)
+    section = report_mod.section_surfaces(job)
+    assert "DTM grid" in section and "cells of 0.5 m" in section
+    assert "DSM grid" in section and "cells of 2.0 m" in section

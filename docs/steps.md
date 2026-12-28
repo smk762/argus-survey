@@ -73,7 +73,7 @@ cells.
 | `--chm-method` | `max` (binned) or `radius` (fewer voids at fine `--res`, wider crowns) |
 
 **Writes** `dtm.tif` (IDW of ground within res·√2), `dsm.tif` (first returns for LiDAR, all points for
-photogrammetry), `chm.tif`, `*_voids.tif` (1 void, 0 data, 255 outside coverage) and `hillshade.tif`. Each
+photogrammetry; noise excluded once `ground` has run), `chm.tif`, `*_voids.tif` (1 void, 0 data, 255 outside coverage) and `hillshade.tif`. Each
 surface's void % is measured inside the coverage. **Refuses** without a vertical datum.
 
 ## contours
