@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A DSM built on its own now excludes noise.** `surfaces --no-dtm --no-chm` read the unclassified cloud even when
+  the job had a classified one, so class 7 points reached the DSM. It now uses the classified cloud whenever there is
+  one, and warns when there is none.
+
 ## [0.5.0] - 2026-12-26
 
 ### Changed

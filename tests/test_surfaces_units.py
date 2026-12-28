@@ -110,3 +110,25 @@ def test_a_failed_re_run_leaves_no_record_of_the_raster_it_overwrote(make, monke
     with pytest.raises(SurveyError, match="no 'dtm' product"):
         volume_mod.volume(job, Path("pile.geojson"))
     assert surface_grid(job, "dsm").res == 0.5
+
+
+def test_a_dsm_on_its_own_excludes_noise_when_the_job_is_classified(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    job = make("a")
+    ran: list[list[dict]] = []
+    written = surfaces_mod.pdal_pipeline
+
+    def record(stages, **kw):  # type: ignore[no-untyped-def]
+        ran.append(stages)
+        written(stages, **kw)
+
+    monkeypatch.setattr(surfaces_mod, "pdal_pipeline", record)
+    report = surfaces(job, res=0.5, dtm=False, chm=False)
+    assert ran[-1][0]["filename"] == str(job.path("classified.laz"))
+    assert {"type": "filters.range", "limits": "Classification![7:7]"} in ran[-1]
+    assert "noise excluded" in report.surfaces["dsm"].method
+    assert not job.sidecar.warnings
+
+    job.drop_products("classified")
+    surfaces(job, res=0.5, dtm=False, chm=False)
+    assert ran[-1][0]["filename"] == str(job.path("copc.laz"))
+    assert any("noise not excluded" in w for w in job.sidecar.warnings)

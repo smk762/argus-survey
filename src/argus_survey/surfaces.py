@@ -3,7 +3,7 @@
 - **DTM**: ground (class 2), IDW within ``r = res·√2`` of each cell centre
   (PDAL's radius); a cell with no ground point that close stays a void.
 - **DSM**: IDW of the top surface by default — first returns for LiDAR, all
-  points for photogrammetry, noise (class 7) excluded. Unbiased on smooth
+  points for photogrammetry, noise (class 7) excluded once ``ground`` has run. Unbiased on smooth
   surfaces such as stockpiles. ``dsm_method="max"`` gives the highest point per
   cell instead (``binmode``: a point lands in exactly one cell), which suits
   roof edges and canopy but reads high on any slope by about slope × res/2 — a
@@ -156,7 +156,9 @@ def surfaces(
     ingest = job.sidecar.ingest
     assert ingest is not None
     copc = job.product_path("copc", needed_by=STEP)
-    classified = job.product_path("classified", needed_by="DTM/CHM") if (dtm or chm) else None
+    # DTM and CHM need it; a DSM takes it whenever there is one, so its noise is excluded whatever else is built
+    use_classified = dtm or chm or "classified" in job.sidecar.products
+    classified = job.product_path("classified", needed_by="DTM/CHM") if use_classified else None
     bounds = Bounds3D(**job.sidecar.products["copc"].meta["bounds"])
     grid = grid_mod.snap(bounds, res)
     sink = job.sink
@@ -210,6 +212,8 @@ def surfaces(
             pdal_pipeline(stages, step=STEP, sink=sink, stream=True)
             used = "first returns" if lidar else "all points (no reliable return numbering)"
             used += ", noise excluded" if classified else ""
+            if classified is None:
+                job.warn("DSM noise not excluded: the job has no classified cloud (run `argus-survey ground` first)")
             jobs.append(("dsm", path, dsm_method, used, radius if dsm_method == "idw" else None))
 
         if chm:
