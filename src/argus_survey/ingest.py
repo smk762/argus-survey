@@ -533,7 +533,7 @@ def _refuse_own_output(job: Job, files: list[Path], *, force: bool) -> None:
     doomed = {COPC_NAME, *(p.path for p in job.sidecar.products.values() if force)}
     outputs = [path for name in sorted(doomed) if (path := job.path(name)).is_file()]
     for f in files:
-        if any(f.samefile(out) for out in outputs):
+        if any(f.resolve() == out.resolve() for out in outputs):
             raise SurveyError(
                 f"{f} is job {job.id!r}'s own output, which this ingest would replace; ingest it into a new job, or "
                 "copy it out of the job directory first"

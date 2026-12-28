@@ -145,3 +145,18 @@ def test_an_ingest_never_overwrites_an_input_named_like_its_copc(tmp_path) -> No
     with pytest.raises(SurveyError, match="own output"):
         ingest(job, [cloud])
     assert cloud.read_bytes() == b"raw"
+
+
+def test_refuse_own_output_skips_nonexistent_input(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A missing input must not raise FileNotFoundError from samefile()."""
+    from argus_survey.ingest import _refuse_own_output
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(tmp_path).open("x", create=True)
+    # Create an output so the guard runs
+    copc = job.path("points.copc.laz")
+    copc.write_bytes(b"copc")
+    job.add_product("copc", "points.copc.laz", step="t")
+    # A non-existent input must not crash
+    missing = tmp_path / "does_not_exist.laz"
+    _refuse_own_output(job, [missing], force=False)
