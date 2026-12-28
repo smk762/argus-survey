@@ -120,6 +120,21 @@ def test_a_failed_step_emits_a_terminal_event_and_is_not_done(tmp_path: Path) ->
     assert "qa" not in job.sidecar.steps_done and "qa" not in job.sidecar.timings
 
 
+def test_a_broken_listener_never_breaks_a_step(tmp_path: Path) -> None:
+    """The handler that logs a listener's failure must not raise itself: the step, and its own error, carry on."""
+    job = JobStore(tmp_path).open("x", create=True)
+
+    def broken(_event: str, _data: dict) -> None:
+        raise RuntimeError("the stream went away")
+
+    job.listeners.append(broken)
+    with job.step("qa"):
+        job.warn("sparse")
+    assert job.sidecar.steps_done == ["qa"]
+    with pytest.raises(SurveyError, match="boom"), job.step("ground"):
+        raise SurveyError("boom")
+
+
 def test_command_events_arrive_in_index_order_across_threads(tmp_path: Path) -> None:
     """Parallel tiles record through one sink: a later command's frame never overtakes an earlier one's."""
     job = JobStore(tmp_path).open("x", create=True)
