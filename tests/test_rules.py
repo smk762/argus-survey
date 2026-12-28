@@ -188,11 +188,14 @@ def top_level_permission_problems(text: str) -> list[str]:
         value += "".join(extra)
     value = re.sub(r"(?:^|(?<=\s))#[^\n]*", "", value, flags=re.M).strip()
     scopes = re.findall(
-        r"([\w-]+)\s*:\s*(?:!!\w+\s+)?([\w-]+)", value
+        r"""["']?([\w-]+)["']?\s*:\s*(?:!!\w+\s+)?["']?([\w-]+)""", value
     )  # a block map, a `{...}` flow map, `!!str write`
     if not scopes and value and not re.fullmatch(r"\{\s*\}?", value):
         return [f"top-level permissions: {value}"]  # `write-all`, `read-all`, or nothing this can read
-    return [f"top-level {scope}: write" for scope, access in scopes if access == "write"]
+    problems = [f"top-level {scope}: write" for scope, access in scopes if access == "write"]
+    if not problems and re.search(r"\bwrite\b", value):
+        return [f"top-level permissions: {value}"]
+    return problems
 
 
 def test_workflows_declare_least_privilege_permissions() -> None:
@@ -216,6 +219,15 @@ def test_the_permissions_guard_reads_every_workflow_and_its_scopes(tmp_path: Pat
     assert top_level_permission_problems("permissions: read-all  # all of it\n") == ["top-level permissions: read-all"]
     two = "permissions:\n  contents: read\n  # OIDC\n  id-token: write\n  packages: write\njobs: {}\n"
     assert top_level_permission_problems(two) == ["top-level id-token: write", "top-level packages: write"]
+
+
+def test_the_permissions_guard_catches_quoted_write_scopes() -> None:
+    assert top_level_permission_problems('permissions: { "id-token": write, contents: read }\njobs: {}\n') == [
+        "top-level id-token: write"
+    ]
+    assert top_level_permission_problems("permissions:\n  contents: read\n  'id-token': 'write'\njobs: {}\n") == [
+        "top-level id-token: write"
+    ]
 
 
 def step_inputs(step: str) -> str:
