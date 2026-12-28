@@ -11,8 +11,18 @@ defined in one JSON Schema,
 Every `POST` is refused with `403` and
 `{"detail": "processing is disabled on this host (set ARGUS_SURVEY_ALLOW_PROCESS=1 …)"}` unless `ARGUS_SURVEY_ALLOW_PROCESS`
 is `1`, `true`, `yes` or `on`. `GET /health` reports the posture as `read_only` (`not ARGUS_SURVEY_ALLOW_PROCESS`), and
-clients disable their write controls on it. A read never changes a job: map views are cached under
-`<job>/.web/` and are not recorded in `job.json`.
+clients disable their write controls on it.
+
+**Two GET routes write a cache.** `GET /jobs/{id}/web/{kind}` and `…/image` build a [map view](#routes) the first time
+it is asked for and keep it under `<job>/.web/`. That happens whatever `ARGUS_SURVEY_ALLOW_PROCESS` says, so
+`read_only` means "no processing steps", not "nothing is written". No read changes `job.json` or a product.
+
+- **The jobs directory must be writable** for a view that isn't cached yet. On a read-only mount the request fails
+  with an error status; views already in the cache are still served.
+- **How much a client can write:** one view per job, product and product version. The kinds are a fixed list and the
+  routes take no options, so repeating a request adds nothing. A raster view is a PNG of at most 2048 px on its longer
+  side, and a vector view is that product's GeoJSON in WGS 84.
+- **Old views are not removed:** a rebuilt product gets a new view beside the previous one. `.web/` is safe to delete.
 
 **The API has no authentication.** `ARGUS_SURVEY_ALLOW_PROCESS` is the only gate on the process routes: with it on,
 anyone who can reach the port can start PDAL, GDAL and PROJ runs and write under the jobs directory. So turn it on
