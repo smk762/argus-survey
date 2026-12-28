@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import structlog
+from argus_cortex.fs import write_atomic
 
 from argus_survey.ingest import parse_stats
 from argus_survey.jobs import Job
@@ -122,7 +123,7 @@ def export_points(
             classes=classes,
             notes=notes_name,
         )
-        job.path(notes_name).write_text(export_notes(record, job), encoding="utf-8")
+        write_atomic(job.path(notes_name), export_notes(record, job))
         job.add_product(
             f"points_{fmt}", name, step=STEP, description=f"Point cloud for ReCap ({fmt.upper()})", count=count
         )

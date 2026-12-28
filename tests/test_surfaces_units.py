@@ -11,7 +11,7 @@ from argus_survey import report as report_mod
 from argus_survey import surfaces as surfaces_mod
 from argus_survey import volume as volume_mod
 from argus_survey.jobs import Job, JobStore
-from argus_survey.models import CrsRecord, GroundReport, IngestRecord, RasterStats, SurveyError
+from argus_survey.models import CrsRecord, CrsRef, GroundReport, IngestRecord, RasterStats, SurveyError
 from argus_survey.surfaces import surface_grid, surfaces
 
 ZONE = "POLYGON((1 1,3 1,3 3,1 3,1 1))"
@@ -34,14 +34,22 @@ def make(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-un
     monkeypatch.setattr(surfaces_mod, "_coverage_on", lambda job, _grid: job.path("coverage.tif"))
     monkeypatch.setattr(surfaces_mod, "_void_mask", fake_mask)
     monkeypatch.setattr(surfaces_mod, "run", lambda argv, **_kw: Path(argv[-1]).write_text("hillshade"))
-    stats = RasterStats.model_construct(minimum=0.0, maximum=1.0, mean=0.5, stddev=0.1)
+    stats = RasterStats(valid_cells=100, total_cells=100, minimum=0.0, maximum=1.0, mean=0.5, stddev=0.1)
     monkeypatch.setattr(surfaces_mod.rasters, "stats", lambda *_a, **_kw: stats)
 
     def job(name: str) -> Job:
         j = JobStore(tmp_path).open(name, create=True)
-        j.sidecar.crs = CrsRecord.model_construct(name="t", definition="EPSG:7850+5711")
-        j.sidecar.ingest = IngestRecord.model_construct(source_type="lidar", output_count=10)
-        j.save = lambda: None  # type: ignore[method-assign] # the stand-in records above don't serialize
+        crs = CrsRecord(
+            definition="EPSG:7850+5711",
+            name="t",
+            horizontal=CrsRef(name="MGA", kind="ProjectedCRS"),
+            vertical=CrsRef(name="AHD", kind="VerticalCRS"),
+            height_reference="gravity",
+        )
+        j.sidecar.crs = crs
+        j.sidecar.ingest = IngestRecord(
+            inputs_count=1, output_count=10, scale=0.001, source_crs=crs, source_type="lidar"
+        )
         monkeypatch.setattr(j, "require_crs", lambda *_a, **_kw: None)
         bounds = {"minx": 0, "miny": 0, "minz": 0, "maxx": 10, "maxy": 10, "maxz": 1}
         for kind in ("copc", "classified"):
@@ -107,10 +115,30 @@ def test_a_failed_re_run_leaves_no_record_of_the_raster_it_overwrote(make, monke
     monkeypatch.setattr(surfaces_mod, "_void_mask", fail)  # after dtm.tif was written at the new --res
     with pytest.raises(SurveyError, match="disk full"):
         surfaces(job, res=1.0, dsm=False, chm=False)
-    assert set(job.sidecar.products) == {"copc", "classified", "dsm", "dsm_voids"}
+    again = JobStore(job.dir.parent).open("a")
+    assert set(again.sidecar.products) == {"copc", "classified", "dsm", "dsm_voids"}
+    assert again.sidecar.surfaces is not None and "dtm" not in again.sidecar.surfaces.surfaces
     with pytest.raises(SurveyError, match="no 'dtm' product"):
-        volume_mod.volume(job, Path("pile.geojson"))
-    assert surface_grid(job, "dsm").res == 0.5
+        volume_mod.volume(again, Path("pile.geojson"))
+    assert surface_grid(again, "dsm").res == 0.5
+
+
+def test_a_failed_re_run_keeps_rasters_it_had_not_reached(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    job = make("a")
+    surfaces(job, res=0.5, chm=False)
+    dsm = job.path("dsm.tif").read_bytes()
+
+    def fail(stages, **_kw):  # type: ignore[no-untyped-def]
+        path = Path(stages[-1]["filename"])
+        if path.name == "dtm.tif":
+            raise SurveyError("disk full")
+        path.write_text(f"raster at {stages[-1]['resolution']}")
+
+    monkeypatch.setattr(surfaces_mod, "pdal_pipeline", fail)
+    with pytest.raises(SurveyError, match="disk full"):
+        surfaces(job, res=1.0, chm=False)
+    assert job.path("dsm.tif").read_bytes() == dsm
+    assert "dsm" in job.sidecar.products and "dtm" not in job.sidecar.products
 
 
 def test_a_dsm_on_its_own_excludes_noise_when_the_job_is_classified(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
@@ -137,7 +165,22 @@ def test_a_dsm_on_its_own_excludes_noise_when_the_job_is_classified(make, monkey
 
 def test_a_partial_re_run_keeps_the_records_of_the_surfaces_it_leaves(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     job = make("a")
-    job.sidecar.ground = GroundReport.model_construct(ground_density=1.0, ground_spacing=1.0)
+    job.sidecar.ground = GroundReport(
+        method="smrf",
+        params={},
+        outlier_params={},
+        points=10,
+        ground_points=5,
+        ground_percent=50.0,
+        noise_points=0,
+        ground_density=1.0,
+        ground_spacing=1.0,
+        reset_classes=False,
+        normalised_returns=False,
+        tiles=1,
+        tile_size=50.0,
+        tile_buffer=5.0,
+    )
     surfaces(job, res=0.5, chm=False)
     first = job.sidecar.surfaces
     assert first is not None and first.resolution_warning

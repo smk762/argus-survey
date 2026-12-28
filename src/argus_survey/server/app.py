@@ -41,6 +41,7 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-survey[server]") from exc
 
+from argus_cortex.fs import write_atomic
 from argus_cortex.server import WriteGuard
 from argus_cortex.service import install_health
 from pydantic import BaseModel
@@ -158,11 +159,16 @@ def create_app(
     jobs_dir: str | Path | None = None,
     allow_process: bool | None = None,
 ) -> FastAPI:
-    """Build the app. Omitted arguments fall back to the ``SURVEY_*`` environment."""
+    """Build the app. Omitted arguments fall back to the ``ARGUS_SURVEY_*`` environment."""
     allow = config.process_allowed(allow_process)
     data_root = config.data_dir(data_dir)
     store = JobStore(config.jobs_dir(jobs_dir))
     public = PathRedactor({"$SURVEY_DATA_DIR": data_root, "$SURVEY_JOBS_DIR": store.root})
+
+    def http(status: int, detail: str) -> HTTPException:
+        """An error the client may read: host roots become ``$SURVEY_DATA_DIR`` / ``$SURVEY_JOBS_DIR``."""
+        return HTTPException(status, public.text(detail))
+
     busy: set[str] = set()  # jobs a step is writing
     compared: Counter[str] = Counter()  # jobs a change is reading as its other epoch
     busy_lock = threading.Lock()
@@ -188,19 +194,19 @@ def create_app(
     # ── helpers ──
     def job_or_404(job_id: str) -> Job:
         if not is_safe_id(job_id):
-            raise HTTPException(400, f"invalid job id {job_id!r}")
+            raise http(400, f"invalid job id {job_id!r}")
         try:
             return store.open(job_id)
         except SurveyError as exc:
-            raise HTTPException(404, str(exc)) from exc
+            raise http(404, str(exc)) from exc
 
     def data_path(name: str, label: str) -> Path:
         try:
             path = config.resolve_under_root(data_root, name, label)
         except SurveyError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise http(400, str(exc)) from exc
         if not path.exists():
-            raise HTTPException(404, f"{label} {name!r} not found under the data root")
+            raise http(404, f"{label} {name!r} not found under the data root")
         return path
 
     def opt_path(name: str | None, label: str) -> Path | None:
@@ -273,7 +279,7 @@ def create_app(
                 return FileResponse(overlays.vector_wgs84(j, kind), media_type="application/geo+json")
             meta = overlays.raster_overlay(j, kind)
         except SurveyError as exc:
-            raise HTTPException(404, str(exc)) from exc
+            raise http(404, str(exc)) from exc
         return RasterView.model_validate({**meta, "url": f"/jobs/{job_id}/web/{kind}/image"}).model_dump(mode="json")
 
     @app.get("/jobs/{job_id}/web/{kind}/image")
@@ -284,7 +290,7 @@ def create_app(
         try:
             meta = overlays.raster_overlay(j, kind)
         except SurveyError as exc:
-            raise HTTPException(404, str(exc)) from exc
+            raise http(404, str(exc)) from exc
         return FileResponse(j.path(".web") / meta["png"], media_type="image/png")
 
     @app.get("/jobs/{job_id}/{kind}")
@@ -293,13 +299,13 @@ def create_app(
         j = job_or_404(job_id)
         p = j.sidecar.products.get(kind)
         if p is None:
-            raise HTTPException(404, f"job {job_id!r} has no {kind!r} (has: {', '.join(sorted(j.sidecar.products))})")
+            raise http(404, f"job {job_id!r} has no {kind!r} (has: {', '.join(sorted(j.sidecar.products))})")
         try:
             path = j.path(p.path)
         except SurveyError as exc:  # job.json names a file outside the job dir
-            raise HTTPException(404, str(exc)) from exc
+            raise http(404, str(exc)) from exc
         if not path.is_file():
-            raise HTTPException(410, f"{p.path} is recorded but missing on disk")
+            raise http(410, f"{p.path} is recorded but missing on disk")
         media = MEDIA.get(path.suffix.lower(), "application/octet-stream")
         disposition = (
             "inline" if path.suffix.lower() in {".html", ".svg", ".json", ".geojson", ".csv"} else "attachment"
@@ -343,8 +349,7 @@ def create_app(
                 sort_keys=True,
             )
             path = j.path(f".{stem}-{hashlib.sha256(text.encode()).hexdigest()[:16]}.geojson")
-            if not path.is_file():
-                path.write_text(text, encoding="utf-8")
+            write_atomic(path, text)
             return path
 
         def zone(j: Job, b: VolumeBody | CutfillBody, *, required: bool) -> tuple[Path | None, str | None]:
@@ -507,14 +512,14 @@ def create_app(
     async def process(job_id: str, step: str, body: dict[str, Any] | None = None) -> StreamingResponse:
         table = steps()
         if step not in table:
-            raise HTTPException(404, f"unknown step {step!r} (one of {', '.join(table)})")
+            raise http(404, f"unknown step {step!r} (one of {', '.join(table)})")
         model, runner, creates = table[step]
         try:
             parsed = model.model_validate(body or {})
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise http(422, str(exc)) from exc
         if not is_safe_id(job_id):
-            raise HTTPException(400, f"invalid job id {job_id!r}")
+            raise http(400, f"invalid job id {job_id!r}")
         # A change also reads the other epoch's sidecar and rasters, so no step may rewrite that job meanwhile.
         # Several changes may read one baseline at once.
         other = parsed.against if isinstance(parsed, ChangeBody) else None
@@ -529,11 +534,11 @@ def create_app(
         # and the first save() from it would drop that step's products, steps and commands.
         with busy_lock:
             if job_id in busy:
-                raise HTTPException(409, f"job {job_id!r} is already processing")
+                raise http(409, f"job {job_id!r} is already processing")
             if compared[job_id]:
-                raise HTTPException(409, f"job {job_id!r} is being compared by another job's change")
+                raise http(409, f"job {job_id!r} is being compared by another job's change")
             if other in busy and other != job_id:
-                raise HTTPException(409, f"job {other!r} is already processing; compare against it once it is done")
+                raise http(409, f"job {other!r} is already processing; compare against it once it is done")
             busy.add(job_id)
             if other is not None:
                 compared[other] += 1
@@ -542,7 +547,7 @@ def create_app(
         except BaseException as exc:  # nothing runs, so nothing else would free the job
             free()
             if isinstance(exc, SurveyError):
-                raise HTTPException(404, str(exc)) from exc
+                raise http(404, str(exc)) from exc
             raise
 
         loop = asyncio.get_running_loop()

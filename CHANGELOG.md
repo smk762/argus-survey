@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **API 404s no longer name the host's jobs directory.** `GET /jobs/<unknown>` (and other `HTTPException` details
+  built from a `SurveyError`) now go through the same redactor as `GET /jobs/{id}` and SSE frames (`#142`).
+- **Compose passes `ARGUS_SURVEY_WORKERS` into the container**, and `SURVEY_VERSION` into the image build as
+  `VERSION` (`#143`, `#144`).
+- **A failed `surfaces` re-run no longer deletes rasters it had not reached**, and it drops those kinds from
+  `sidecar.surfaces` when their products go, so the report cannot keep the old grid and void %. `--force` ingest
+  also removes leftover unrecorded files in the job dir (`#145`).
+- **Product reports are written atomically** (`argus_cortex.fs.write_atomic`), so a crash cannot leave a truncated
+  `qa.json` / `report.html` that later requests serve as good. Drawn geometries too (`#146`).
 - **A DSM built on its own now excludes noise.** `surfaces --no-dtm --no-chm` read the unclassified cloud even when
   the job had a classified one, so class 7 points reached the DSM. It now uses the classified cloud whenever there is
   one, and warns when there is none.
@@ -17,6 +26,14 @@ All notable changes to this project are documented here. The format follows
   product's own grid is in `products[kind].meta.grid`.
 - **A broken progress listener no longer breaks the step it watches.** Logging the listener's failure itself raised a
   `TypeError`, which aborted the step or replaced its own error.
+
+### Changed
+
+- Input paths go through cortex `safe_join` (backslashes refused, `~` not expanded). Job ids use `is_safe_name`.
+  `compose.yaml` no longer claims survey ignores the suite settings file. INVARIANTS.md names `ARGUS_SURVEY_*`
+  (`#144`, `#146`).
+- The release-image guard treats `docker compose build` and `docker image build` as a rebuild, and INVARIANTS.md
+  says the pushed image must be the one that was checked (`#134`).
 
 ## [0.5.0] - 2026-12-26
 

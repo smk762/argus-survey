@@ -19,12 +19,14 @@ x-survey: &survey
     context: .
     args:
       EXTRAS: server,cli
+      VERSION: ${SURVEY_VERSION:-}
   # Files written to the mounts belong to you, not root. Bash does not export UID, so set it in .env.
   user: "${UID:-1000}:${GID:-1000}"
   environment: &survey-env
     HOME: /tmp
     ARGUS_SURVEY_ALLOW_PROCESS: ${ARGUS_SURVEY_ALLOW_PROCESS:-${SURVEY_ALLOW_PROCESS:-}}
     ARGUS_SURVEY_CORS_ORIGINS: ${ARGUS_SURVEY_CORS_ORIGINS:-${SURVEY_CORS_ORIGINS:-}}
+    ARGUS_SURVEY_WORKERS: ${ARGUS_SURVEY_WORKERS:-${SURVEY_WORKERS:-}}
   # Long syntax with create_host_path: false, so a mistyped *_HOST path fails the run instead of
   # docker creating an empty root-owned directory that the container (your uid) cannot write.
   volumes:
@@ -34,9 +36,8 @@ x-survey: &survey
       read_only: true
       bind: {create_host_path: false}
     - {type: bind, source: "${SURVEY_JOBS_HOST:-./data/jobs}", target: /data/jobs, bind: {create_host_path: false}}
-    # No suite settings file (/etc/argus): survey reads its settings from its own environment only, no peer,
-    # GPU broker or store, and the file holds other services' credentials. Mount it by argus-cortex ADR-0009
-    # once survey reads a suite setting.
+    # No suite settings file (/etc/argus): compose passes ARGUS_SURVEY_* here. The process would also read
+    # /etc/argus if it were present (declared settings), but that file holds other services' credentials.
 
 services:
   survey:  # nosemgrep: service-peer-label  one-shot CLI (`compose run --rm survey <command>`), serves nothing; the peer is `serve`

@@ -21,6 +21,7 @@ import math
 import shutil
 from pathlib import Path
 
+from argus_cortex.fs import write_atomic
 from argus_cortex.hashing import sha256_file
 
 from argus_survey import crs as crs_mod
@@ -181,7 +182,7 @@ def change(
             )
             job.sidecar.change = report
             job.sidecar.changes = [c for c in job.sidecar.changes if c.surface != surface] + [report]
-            job.path(report_name).write_text(report.model_dump_json(indent=2), encoding="utf-8")
+            write_atomic(job.path(report_name), report.model_dump_json(indent=2))
             desc = f"{surface.upper()} change against {against.id}"
             dod_desc = f"{surface.upper()} of difference (later − earlier)"
             lod_desc = f"{surface.upper()} DoD with |Δ| < {lod_m:.3f} m set to 0 (no detectable change)"

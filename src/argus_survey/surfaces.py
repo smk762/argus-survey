@@ -194,11 +194,11 @@ def surfaces(
         lidar = ingest.source_type == "lidar"
         radius = round(res * math.sqrt(2), 6)
         jobs: list[tuple[str, Path, str, str, float | None]] = []
-        # A run that fails part-way must not leave a new raster under the old record (grid, void %, SHA256).
-        rebuilt = [kind for kind, wanted in (("dtm", dtm), ("dsm", dsm), ("chm", chm)) if wanted]
-        job.drop_products(*rebuilt, *(f"{kind}_voids" for kind in rebuilt), *(["hillshade"] if dtm else []))
+        # Drop each kind just before it is rewritten: a failure earlier must not delete rasters this run
+        # had not reached, and the old grid/void % must not stay in sidecar.surfaces for a kind that is gone.
 
         if dtm:
+            job.drop_products("dtm", "dtm_voids", "hillshade")
             assert classified is not None
             path = job.path("dtm.tif")
             pdal_pipeline(
@@ -214,6 +214,7 @@ def surfaces(
             jobs.append(("dtm", path, "idw", "ground points (class 2)", radius))
 
         if dsm:
+            job.drop_products("dsm", "dsm_voids")
             src = classified or copc
             path = job.path("dsm.tif")
             stages: list[dict[str, Any]] = [{"type": "readers.copc", "filename": str(src)}]
@@ -233,6 +234,7 @@ def surfaces(
             jobs.append(("dsm", path, dsm_method, used, radius if dsm_method == "idw" else None))
 
         if chm:
+            job.drop_products("chm", "chm_voids")
             assert classified is not None
             parts = job.path(".chm-parts")
             plan = tiling.plan(bounds, ingest.output_count, buffer=HAG_BUFFER)

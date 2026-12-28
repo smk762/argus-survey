@@ -118,7 +118,11 @@ PUSHES = re.compile(
     r"|\bimagetools[ \t]+create\b",
     re.M,
 )
-BUILDS = re.compile(r"docker/(?:build-push|bake)-action|\bdocker[ \t]+(?:buildx[ \t]+)?(?:build|bake)\b")
+BUILDS = re.compile(
+    r"docker/(?:build-push|bake)-action"
+    r"|\bdocker[ \t]+(?:buildx[ \t]+)?(?:build|bake)\b"
+    r"|\bdocker[ \t]+(?:image|compose)[ \t]+build\b"
+)
 
 
 def publish_steps(workflow: str) -> list[str]:
@@ -177,6 +181,18 @@ LATE = """jobs:
       - name: Push
         run: docker push "$tag"
 """
+
+
+@pytest.mark.parametrize("command", ["docker compose build", "docker image build", "docker build ."])
+def test_the_build_guard_reads_a_shell_rebuild(command: str) -> None:
+    """A second build between the /health check and the push would ship an image nothing has checked."""
+    rebuilt = LATE.replace(
+        "      - name: Push\n",
+        f"      - name: Rebuild\n        run: {command}\n      - name: Push\n",
+    )
+    steps = publish_steps(rebuilt)
+    builds = [s for s in steps if BUILDS.search(s)]
+    assert len(builds) == 2, command
 
 
 def test_the_push_guard_reads_the_order_of_steps() -> None:

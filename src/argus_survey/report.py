@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from argus_cortex import utc_now
+from argus_cortex.fs import write_atomic
 
 from argus_survey import __version__
 from argus_survey.jobs import Job
@@ -749,6 +750,6 @@ def report(job: Job) -> Path:
             "of everything above.</p></body></html>\n"
         )
         out = job.path("report.html")
-        out.write_text(doc, encoding="utf-8")
+        write_atomic(out, doc)
         job.add_product("report", "report.html", step=STEP, description="Survey report (HTML, printable)")
     return out

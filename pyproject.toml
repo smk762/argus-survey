@@ -90,3 +90,7 @@ ignore = ["E501", "B008", "SIM108"]
 "os.execv".msg = "Run tools through argus_survey.tools.run"
 "asyncio.create_subprocess_exec".msg = "Run tools through argus_survey.tools.run"
 "asyncio.create_subprocess_shell".msg = "Run tools through argus_survey.tools.run"
+"urllib".msg = "The server does no network fetch; ask before adding one"
+"urllib.request".msg = "The server does no network fetch; ask before adding one"
+"httpx".msg = "The server does no network fetch; ask before adding one"
+"requests".msg = "The server does no network fetch; ask before adding one"
