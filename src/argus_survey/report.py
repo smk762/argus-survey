@@ -21,6 +21,7 @@ from argus_cortex import utc_now
 from argus_survey import __version__
 from argus_survey.jobs import Job
 from argus_survey.models import ChangeReport, CommandRecord, JobSidecar, SurveyError, VolumeReport
+from argus_survey.surfaces import surface_grid
 from argus_survey.tools import run
 
 STEP = "report"
@@ -391,18 +392,22 @@ def section_surfaces(job: Job) -> str:
     s = job.sidecar.surfaces
     if s is None:
         return ""
-    g = s.grid
+    grids = {kind: surface_grid(job, kind) for kind in s.surfaces}
+    # one row when every surface shares the last run's grid; a partial re-run at another --res leaves them apart
+    shared = all(g == s.grid for g in grids.values())
+    rows_of_grids = [("Grid", s.grid)] if shared else [(f"{k.upper()} grid", g) for k, g in grids.items()]
     out = [
         "<h2>Surfaces</h2>",
         kv(
             [
                 (
-                    "Grid",
+                    label,
                     e(
                         f"{g.width} × {g.height} cells of {g.res} m, lower-left origin ({g.origin_x}, {g.origin_y}) — "
                         "snapped to multiples of the resolution"
                     ),
-                ),
+                )
+                for label, g in rows_of_grids
             ]
         ),
     ]

@@ -134,6 +134,22 @@ def surface_void_percent(job: Job, kind: str) -> dict[str, float]:
     return {kind: record.void_percent} if record else {}
 
 
+def _with_kept_records(job: Job, report: SurfacesReport) -> SurfacesReport:
+    """*report* plus the records of the surfaces an earlier run built and this one left in place.
+
+    ``grid`` stays this run's; each product's own is in its ``meta`` (:func:`surface_grid`). The resolution warning
+    is about DTM cells, so it stays with the DTM it was worked out for.
+    """
+    previous = job.sidecar.surfaces
+    if previous is None:
+        return report
+    records = {**{k: r for k, r in previous.surfaces.items() if k in job.sidecar.products}, **report.surfaces}
+    update: dict[str, Any] = {"surfaces": {k: records[k] for k in ("dtm", "dsm", "chm") if k in records}}
+    if "dtm" in records and "dtm" not in report.surfaces:
+        update["resolution_warning"] = previous.resolution_warning
+    return report.model_copy(update=update)
+
+
 def surfaces(
     job: Job,
     *,
@@ -334,6 +350,6 @@ def surfaces(
                 "hillshade", "hillshade.tif", step=STEP, description="Multidirectional hillshade of the DTM"
             )
 
-        job.sidecar.surfaces = report
+        job.sidecar.surfaces = _with_kept_records(job, report)
         job.save()
     return report
