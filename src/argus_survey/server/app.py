@@ -212,6 +212,23 @@ def create_app(
     def opt_path(name: str | None, label: str) -> Path | None:
         return data_path(name, label) if name else None
 
+    def check_names(body: BaseModel) -> None:
+        """Refuse a body naming a file outside the data root (400) or not in it (404), before its step is accepted.
+
+        The runners resolve the same names again when they use them; this is what makes a bad one an HTTP status
+        rather than the stream's ``error`` event, and keeps ``ingest``/``run`` from creating a job for it.
+        """
+        for name in getattr(body, "inputs", []):
+            data_path(name, "input")
+        for field in ("design", "checks", "line_file"):
+            if (name := getattr(body, field, None)) is not None:
+                data_path(name, field)
+        for field in ("crop", "polygon"):
+            opt_path(getattr(body, field, None), field)
+        kind, _, name = getattr(body, "base", "").partition(":")
+        if kind == "surface":
+            data_path(name, "base surface")
+
     # ── reads ──
     # The suite's one health shape (argus_cortex.service.ServiceHealth). HealthInfo's five fields keep their names
     # and values: status, service, version and read_only are the contract's own, and `tools` rides along as an
@@ -520,6 +537,7 @@ def create_app(
             raise http(422, str(exc)) from exc
         if not is_safe_id(job_id):
             raise http(400, f"invalid job id {job_id!r}")
+        check_names(parsed)
         # A change also reads the other epoch's sidecar and rasters, so no step may rewrite that job meanwhile.
         # Several changes may read one baseline at once.
         other = parsed.against if isinstance(parsed, ChangeBody) else None

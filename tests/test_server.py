@@ -59,8 +59,9 @@ def test_inputs_lists_names_not_paths(roots) -> None:  # type: ignore[no-untyped
 
 @pytest.mark.parametrize("bad", ["../secret.laz", "/etc/passwd", "site/../../secret.laz"])
 def test_path_fence(roots, bad: str) -> None:  # type: ignore[no-untyped-def]
-    events = sse(client(roots, True).post("/jobs/x/ingest", json={"inputs": [bad]}).text)
-    assert events[-1][0] == "error" and "escapes" in events[-1][1]["message"]
+    r = client(roots, True).post("/jobs/x/ingest", json={"inputs": [bad]})
+    assert r.status_code == 400 and "escapes" in r.json()["detail"]
+    assert not (roots[1] / "x").exists()  # refused before the job is created
 
 
 @pytest.mark.parametrize(
@@ -81,20 +82,20 @@ def test_path_fence(roots, bad: str) -> None:  # type: ignore[no-untyped-def]
     ],
 )
 def test_every_file_name_in_a_body_is_fenced(roots, step: str, body: dict) -> None:  # type: ignore[no-untyped-def]
-    """docs/api.md: each field that names a file resolves under the data root, refused in the stream's `error` event."""
+    """docs/api.md: each field that names a file resolves under the data root, refused with a status."""
     from argus_survey.jobs import JobStore
 
     for job in ("j1", "j2"):
         JobStore(roots[1]).open(job, create=True)
     c = client(roots, True)
-    for name, why in {
-        "../secret.laz": "escapes the configured root",
-        "/etc/passwd": "escapes the configured root",
-        "nope.laz": "not found under the data root",
+    for name, (status, why) in {
+        "../secret.laz": (400, "escapes the configured root"),
+        "/etc/passwd": (400, "escapes the configured root"),
+        "nope.laz": (404, "not found under the data root"),
     }.items():
         r = c.post(f"/jobs/j1/{step}", json=json.loads(json.dumps(body).replace("NAME", name)))
-        event, data = sse(r.text)[-1]
-        assert r.status_code == 200 and event == "error" and why in data["message"], (name, data)
+        assert r.status_code == status and why in r.json()["detail"], (name, r.text)
+        assert str(roots[0]) not in r.text
 
 
 def test_ids_and_steps_validated(roots) -> None:  # type: ignore[no-untyped-def]

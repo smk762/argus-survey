@@ -42,9 +42,9 @@ Clients never send filesystem paths:
   /inputs` lists what is there. The same rule covers every body field that names a file: `inputs` and `crop` (`ingest`,
   `run`), `polygon` (`volume`, `cutfill`, `change`, `export`), the name in `base: "surface:<name>"` (`volume`), `design`
   (`cutfill`), `checks` (`accuracy`) and `line_file` (`profile`). A name that leads out of the root (`..`, an absolute
-  path elsewhere, a symlink) or doesn't exist is refused before the step reads anything. The step has been accepted by
-  then, so the refusal is the stream's [`error` event](#server-sent-events) ("escapes the configured root", "not found
-  under the data root"), not a `400` or `404` status.
+  path elsewhere, a symlink out) is refused with `400` ("escapes the configured root"), and one that doesn't exist with
+  `404` ("not found under the data root"). Both come before the step is accepted: no stream starts, and `ingest` and
+  `run` create no job.
 - **Jobs** are ids matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, under `ARGUS_SURVEY_JOBS_DIR`.
 - **Products** are addressed by `(job id, kind)`.
 
@@ -108,3 +108,7 @@ The response to a `POST` is a `text/event-stream`. Each event's `data` is JSON:
 
 The stream ends after `done` or `error`. A refusal (for example a missing vertical datum, see
 [Datums](datums.md#what-is-refused)) arrives as `error` with the same sentence the CLI prints.
+
+An `ingest` or `run` refused in the stream has already created its job, which stays with the commands run so far. If
+the ingest itself didn't finish, post it again to the same id once the cause is fixed. If a later step of `run` failed,
+the ingest is done: run the remaining steps, or post again with `force` to start over.

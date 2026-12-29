@@ -31,6 +31,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **A bad file name in a request body is an HTTP error.** `POST /jobs/{id}/{step}` answers `400` for a name that leads
+  out of the data root and `404` for one that isn't there, before the step is accepted. It used to answer `200` and
+  report the refusal in the stream, after `ingest` and `run` had created the job.
 - Input paths go through cortex `safe_join` (backslashes refused, `~` not expanded). Job ids use `is_safe_name`.
   `compose.yaml` no longer claims survey ignores the suite settings file. INVARIANTS.md names `ARGUS_SURVEY_*`
   (`#144`, `#146`).
