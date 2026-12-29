@@ -22,9 +22,14 @@ it is asked for and keep it under `<job>/.web/`. That happens whatever `ARGUS_SU
 - **How much a client can write:** one view per job, product and product version. The kinds are a fixed list and the
   routes take no options, so repeating a request adds nothing. A raster view is a PNG of at most 2048 px on its longer
   side, and a vector view is that product's GeoJSON in WGS 84.
+- **It costs CPU:** building a view runs GDAL on the server, and requests that arrive before it is cached each build it.
 - **Old views are not removed:** a rebuilt product gets a new view beside the previous one. `.web/` is safe to delete.
 
-**The API has no authentication.** `ARGUS_SURVEY_ALLOW_PROCESS` is the only gate on the process routes: with it on,
+**The API has no authentication**, and `read_only` doesn't make a port safe to expose. With processing off, anyone who
+can reach it can still read every job and product, list the input names, and make the server build map views as above.
+Keep the listener on loopback or a network you trust, or behind an authenticating proxy, in either mode.
+
+`ARGUS_SURVEY_ALLOW_PROCESS` is the only gate on the process routes: with it on,
 anyone who can reach the port can start PDAL, GDAL and PROJ runs and write under the jobs directory. So turn it on
 only where the listener is loopback or a network you trust. `argus-survey serve` binds `127.0.0.1` unless `--host`
 says otherwise, and compose publishes the port on `${SURVEY_BIND:-127.0.0.1}`. To offer processing beyond the host,
