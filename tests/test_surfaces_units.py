@@ -126,19 +126,20 @@ def test_a_failed_re_run_leaves_no_record_of_the_raster_it_overwrote(make, monke
 def test_a_failed_re_run_keeps_rasters_it_had_not_reached(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     job = make("a")
     surfaces(job, res=0.5, chm=False)
-    dsm = job.path("dsm.tif").read_bytes()
+    before = {kind: job.path(f"{kind}.tif").read_bytes() for kind in ("dtm", "dsm")}
+    reached: list[str] = []
 
     def fail(stages, **_kw):  # type: ignore[no-untyped-def]
-        path = Path(stages[-1]["filename"])
-        if path.name == "dtm.tif":
-            raise SurveyError("disk full")
-        path.write_text(f"raster at {stages[-1]['resolution']}")
+        reached.append(Path(stages[-1]["filename"]).stem)  # the first raster of the run, whichever kind that is
+        raise SurveyError("disk full")
 
     monkeypatch.setattr(surfaces_mod, "pdal_pipeline", fail)
     with pytest.raises(SurveyError, match="disk full"):
         surfaces(job, res=1.0, chm=False)
-    assert job.path("dsm.tif").read_bytes() == dsm
-    assert "dsm" in job.sidecar.products and "dtm" not in job.sidecar.products
+    assert len(reached) == 1 and reached[0] in before
+    assert reached[0] not in job.sidecar.products  # its record goes just before it is rewritten
+    (kept,) = before.keys() - set(reached)
+    assert kept in job.sidecar.products and job.path(f"{kept}.tif").read_bytes() == before[kept]
 
 
 def test_a_dsm_on_its_own_excludes_noise_when_the_job_is_classified(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]

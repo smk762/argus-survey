@@ -41,7 +41,8 @@ def test_no_binary_files_under_tests() -> None:
 
 
 ALLOWED_RUNTIME = {"argus-cortex", "pydantic", "structlog", "typer", "rich", "fastapi", "uvicorn"}
-JOB_PATH_WRITE = re.compile(r"""job\.path\([^)]*\)\.(write_text|write_bytes)\(""")
+# Matched against a whole file: a call may be wrapped over several lines, and its argument may hold a call of its own.
+JOB_PATH_WRITE = re.compile(r"job\.path\((?:[^()]|\([^()]*\))*\)\s*\.\s*(?:write_text|write_bytes)\s*\(")
 
 
 def _requirement_name(req: str) -> str:
@@ -65,13 +66,39 @@ def test_pip_dependencies_stay_on_the_allowed_list() -> None:
     assert not extra, f"undeclared pip dependencies: {sorted(extra)}"
 
 
+def in_place_writes(source: str) -> list[int]:
+    """The line each ``job.path(...).write_text/bytes(`` call in *source* starts on."""
+    return [source.count("\n", 0, m.start()) + 1 for m in JOB_PATH_WRITE.finditer(source)]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'job.path("report.html").write_text(html)',
+        'job.path(\n    "report.html"\n).write_text(html)',
+        'job.path("report.html").write_bytes(\n    data\n)',
+        '(\n    job.path("report.html")\n    .write_text(html)\n)',
+        "job.path(name_of(kind)).write_text(html)",
+    ],
+)
+def test_an_in_place_write_is_found_however_it_is_wrapped(call: str) -> None:
+    line = 2 + call[: call.index("job.path")].count("\n")
+    assert in_place_writes(f"x = 1\n{call}\n") == [line]
+
+
+def test_reads_and_atomic_writes_are_not_in_place_writes() -> None:
+    assert (
+        in_place_writes('write_atomic(job.path("a.json"), text)\njob.path("a.json").read_text()\nlog.write_text("")')
+        == []
+    )
+
+
 def test_job_products_are_not_written_in_place() -> None:
     """A crash or full disk must not leave a half-written report at the product path (cortex write_atomic)."""
     hits = [
-        f"{p.relative_to(ROOT)}:{i}"
+        f"{p.relative_to(ROOT)}:{line}"
         for p in sorted((ROOT / "src").rglob("*.py"))
-        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
-        if JOB_PATH_WRITE.search(line)
+        for line in in_place_writes(p.read_text(encoding="utf-8"))
     ]
     assert not hits, f"job.path(...).write_text/bytes (use write_atomic): {hits}"
 
