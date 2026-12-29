@@ -103,6 +103,50 @@ def test_reset_removes_unrecorded_rasters(tmp_path) -> None:  # type: ignore[no-
     assert (job.dir / ".drawn.geojson").is_file()
 
 
+def test_a_forced_ingest_unlinks_a_linked_directory(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """rmtree refuses a link to a directory, which stopped the reset with some products gone and all still recorded."""
+    from argus_survey import ingest as ingest_mod
+    from argus_survey.jobs import JobStore
+
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("not the job's", encoding="utf-8")
+    cloud = tmp_path / "in.laz"
+    cloud.write_bytes(b"x")
+    job = JobStore(tmp_path / "jobs").open("x", create=True)
+    (job.dir / "points.copc.laz").write_bytes(b"copc")
+    job.add_product("copc", "points.copc.laz", step="ingest")
+    (job.dir / "tiles").mkdir()
+    (job.dir / "linked").symlink_to(outside, target_is_directory=True)
+
+    def stop(*_a, **_kw):  # type: ignore[no-untyped-def]
+        raise SurveyError("past the reset")
+
+    monkeypatch.setattr(ingest_mod, "summarize", stop)
+    with pytest.raises(SurveyError, match="past the reset"):
+        ingest_mod.ingest(job, [cloud], force=True)
+    assert [p.name for p in job.dir.iterdir()] == ["job.json"]
+    assert (outside / "keep.txt").is_file()
+
+
+def test_a_reset_that_cannot_delete_leaves_no_record_of_the_old_dataset(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from argus_survey import ingest as ingest_mod
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(tmp_path).open("x", create=True)
+    (job.dir / "points.copc.laz").write_bytes(b"copc")
+    job.add_product("copc", "points.copc.laz", step="ingest")
+    (job.dir / "tiles").mkdir()
+
+    def fail(*_a, **_kw):  # type: ignore[no-untyped-def]
+        raise OSError("device busy")
+
+    monkeypatch.setattr(ingest_mod.shutil, "rmtree", fail)
+    with pytest.raises(OSError, match="device busy"):
+        ingest_mod._reset(job)
+    assert JobStore(tmp_path).open("x").sidecar.products == {}
+
+
 def test_reset_keeps_no_result_of_the_previous_dataset(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """Later steps read these as current: ground's density area, change's LoD, the report's sections."""
     from argus_survey.ingest import KEPT_BY_RESET, _reset
