@@ -17,6 +17,8 @@ All notable changes to this project are documented here. The format follows
   also removes leftover unrecorded files in the job dir (`#145`).
 - **Product reports are written atomically** (`argus_cortex.fs.write_atomic`), so a crash cannot leave a truncated
   `qa.json` / `report.html` that later requests serve as good. Drawn geometries too (`#146`).
+- **`ingest --force` no longer stops at a linked directory in the job dir.** It removes the link (not what it points
+  at), and clears `job.json` before deleting files, so a delete that fails can't leave the old dataset's record behind.
 - **A DSM built on its own now excludes noise.** `surfaces --no-dtm --no-chm` read the unclassified cloud even when
   the job had a classified one, so class 7 points reached the DSM. It now uses the classified cloud whenever there is
   one, and warns when there is none.
