@@ -25,9 +25,12 @@ def roots(tmp_path: Path) -> tuple[Path, Path]:
     return data, jobs
 
 
-def client(roots: tuple[Path, Path], allow: bool) -> TestClient:
+def client(roots: tuple[Path, Path], allow: bool, **kw) -> TestClient:  # type: ignore[no-untyped-def]
     data, jobs = roots
-    return TestClient(create_app(data_dir=data, jobs_dir=jobs, allow_process=allow))
+    return TestClient(
+        create_app(data_dir=data, jobs_dir=jobs, allow_process=allow, **kw),
+        base_url="http://127.0.0.1:8107",
+    )
 
 
 def sse(text: str) -> list[tuple[str, dict]]:
@@ -466,7 +469,7 @@ def test_run_over_sse_then_read_products(tmp_path: Path) -> None:
     synthetic.write_scene(synthetic.Scene(), data / "site.laz")
     site = data / "site.laz"
     pinned = (site.read_bytes(), site.stat().st_mtime_ns)
-    c = TestClient(create_app(data_dir=data, jobs_dir=jobs, allow_process=True))
+    c = TestClient(create_app(data_dir=data, jobs_dir=jobs, allow_process=True), base_url="http://127.0.0.1:8107")
     events = sse(c.post("/jobs/demo/run", json={"inputs": ["site.laz"], "res": 1.0, "interval": 1.0}).text)
     kinds = [e for e, _ in events]
     assert kinds[0] == "start" and kinds[-1] == "done", events[-1]
@@ -510,7 +513,7 @@ def test_demo_kit_known_answers_over_the_api(tmp_path: Path) -> None:
 
     data, jobs = tmp_path / "in", tmp_path / "jobs"
     truth = synthetic.write_kit(data)
-    c = TestClient(create_app(data_dir=data, jobs_dir=jobs, allow_process=True))
+    c = TestClient(create_app(data_dir=data, jobs_dir=jobs, allow_process=True), base_url="http://127.0.0.1:8107")
     events = sse(c.post("/jobs/kit/run", json={"inputs": ["site-e1.laz"], "res": 0.5, "interval": 0.5}).text)
     assert events[-1][0] == "done", events[-1]
 
@@ -613,3 +616,86 @@ def test_a_root_used_as_a_key_is_redacted_too(roots) -> None:  # type: ignore[no
     r = client(roots, False).get("/jobs/j1")
     assert str(data) not in r.text
     assert r.json()["products"]["thing"]["meta"]["sources"] == {"$SURVEY_DATA_DIR/site/a.laz": {"points": 1}}
+
+
+@pytest.mark.parametrize("allow", [False, True])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "evil.example",
+        "evil.example:8107",
+        "localhost.evil.example:8107",
+        "127.0.0.1.evil.example:8107",
+        "127.0.0.1@evil.example",
+        "[::1]:notaport",
+        "127.0.0.1:99999",
+        "testserver",
+    ],
+)
+def test_untrusted_host_header_refused(roots, allow: bool, host: str) -> None:  # type: ignore[no-untyped-def]
+    """DNS rebinding sends the attacker's hostname in Host while resolving to 127.0.0.1."""
+    c = client(roots, allow, cors=True)
+    assert c.get("/health", headers={"Host": host}).status_code == 400
+    assert c.post("/jobs/site1/ingest", json={"inputs": ["site/a.laz"]}, headers={"Host": host}).status_code == 400
+    assert (
+        c.options(
+            "/jobs/site1/ingest",
+            headers={"Host": host, "Origin": f"http://{host}", "Access-Control-Request-Method": "POST"},
+        ).status_code
+        == 400
+    )
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["localhost", "localhost:8107", "LOCALHOST:8107", "127.0.0.1", "127.0.0.1:8107", "[::1]", "[::1]:8107"],
+)
+def test_loopback_host_headers_allowed(roots, host: str) -> None:  # type: ignore[no-untyped-def]
+    assert client(roots, False).get("/health", headers={"Host": host}).status_code == 200
+
+
+def test_configured_browser_host_and_origin_rules(roots) -> None:  # type: ignore[no-untyped-def]
+    browser = "https://survey.example.com:8443"
+    c_cors = client(roots, True, cors=True, cors_origins=[browser])
+    assert c_cors.get("/health", headers={"Host": "survey.example.com:8107"}).status_code == 200
+    assert c_cors.get("/health", headers={"Host": "other.example.com:8107"}).status_code == 400
+
+    # Same-origin write with valid loopback Host is allowed past the guard (hits 404 for unknown step).
+    assert c_cors.post("/jobs/j1/bogus", json={}, headers={"Origin": "http://127.0.0.1:8107"}).status_code == 404
+    # Configured CORS origin is allowed when CORS is enabled.
+    assert c_cors.post("/jobs/j1/bogus", json={}, headers={"Origin": browser}).status_code == 404
+    # Cross-site, null, and malformed Origins are refused even with a valid loopback Host.
+    for bad_origin in ("https://evil.example", "null", "http://127.0.0.1:8107/extra", "http://127.0.0.1:9999"):
+        assert c_cors.post("/jobs/j1/bogus", json={}, headers={"Origin": bad_origin}).status_code == 403, bad_origin
+
+    # With CORS disabled, cross-origin writes from the configured origin are refused too.
+    c_no_cors = client(roots, True, cors=False, cors_origins=[browser])
+    assert c_no_cors.get("/health", headers={"Host": "survey.example.com:8107"}).status_code == 200
+    assert c_no_cors.post("/jobs/j1/bogus", json={}, headers={"Origin": browser}).status_code == 403
+
+    # Wildcard CORS origin must never open Host or Origin validation.
+    c_wild = client(roots, True, cors=True, cors_origins=["*"])
+    assert c_wild.get("/health", headers={"Host": "evil.example:8107"}).status_code == 400
+    assert c_wild.post("/jobs/j1/bogus", json={}, headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_missing_or_duplicate_host_header_refused(roots) -> None:  # type: ignore[no-untyped-def]
+    data, jobs = roots
+    app = create_app(data_dir=data, jobs_dir=jobs, allow_process=True)
+
+    async def call_status(headers: list[tuple[bytes, bytes]]) -> int:
+        sent: list[dict] = []
+
+        async def receive() -> dict:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(msg: dict) -> None:
+            sent.append(msg)
+
+        scope = {"type": "http", "method": "GET", "path": "/health", "headers": headers}
+        await app(scope, receive, send)
+        return int(sent[0]["status"])
+
+    assert await call_status([]) == 400
+    assert await call_status([(b"host", b"127.0.0.1:8107"), (b"host", b"evil.example:8107")]) == 400
