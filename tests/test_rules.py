@@ -67,7 +67,11 @@ def test_pip_dependencies_stay_on_the_allowed_list() -> None:
 
 
 def in_place_writes(source: str) -> list[int]:
-    """The line each ``job.path(...).write_text/bytes(`` call in *source* starts on."""
+    """The line each product-path (``job.path(...)``) write starts on.
+
+    This check intentionally does not flag writes to unrelated objects: the invariant
+    is specifically about job products, which must use ``write_atomic``.
+    """
     return [source.count("\n", 0, m.start()) + 1 for m in JOB_PATH_WRITE.finditer(source)]
 
 
@@ -87,10 +91,12 @@ def test_an_in_place_write_is_found_however_it_is_wrapped(call: str) -> None:
 
 
 def test_reads_and_atomic_writes_are_not_in_place_writes() -> None:
-    assert (
-        in_place_writes('write_atomic(job.path("a.json"), text)\njob.path("a.json").read_text()\nlog.write_text("")')
-        == []
-    )
+    assert in_place_writes('write_atomic(job.path("a.json"), text)\njob.path("a.json").read_text()') == []
+
+
+def test_writes_to_unrelated_objects_are_outside_product_rule() -> None:
+    """Only writes to ``job.path(...)`` products are in this rule's scope."""
+    assert in_place_writes('log.write_text("")') == []
 
 
 def test_job_products_are_not_written_in_place() -> None:
