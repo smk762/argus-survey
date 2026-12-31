@@ -613,3 +613,27 @@ def test_a_root_used_as_a_key_is_redacted_too(roots) -> None:  # type: ignore[no
     r = client(roots, False).get("/jobs/j1")
     assert str(data) not in r.text
     assert r.json()["products"]["thing"]["meta"]["sources"] == {"$SURVEY_DATA_DIR/site/a.laz": {"points": 1}}
+
+
+def test_web_views_do_not_write_when_read_only(roots) -> None:  # type: ignore[no-untyped-def]
+    from argus_survey import overlays
+    from argus_survey.jobs import JobStore
+
+    _, jobs = roots
+    job = JobStore(jobs).open("j1", create=True)
+    (job.dir / "contours.geojson").write_text('{"type": "FeatureCollection", "features": []}')
+    job.add_product("contours_geojson", "contours.geojson", step="contours")
+
+    c = client(roots, False)
+    r = c.get("/jobs/j1/web/contours_geojson")
+    assert r.status_code == 403 and "not cached" in r.json()["detail"]
+    assert not (job.dir / ".web").exists()
+
+    product = job.sidecar.products["contours_geojson"]
+    web_dir = job.dir / ".web"
+    web_dir.mkdir()
+    cached = web_dir / f"contours_geojson.{product.sha256[:16]}.v{overlays.VIEW_VERSION}.4326.geojson"
+    cached.write_text('{"type": "FeatureCollection", "features": []}')
+
+    r = c.get("/jobs/j1/web/contours_geojson")
+    assert r.status_code == 200 and r.json()["type"] == "FeatureCollection"

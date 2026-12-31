@@ -293,8 +293,12 @@ def create_app(
         j = job_or_404(job_id)
         try:
             if kind in overlays.VECTOR_KINDS:
-                return FileResponse(overlays.vector_wgs84(j, kind), media_type="application/geo+json")
-            meta = overlays.raster_overlay(j, kind)
+                return FileResponse(
+                    overlays.vector_wgs84(j, kind, allow_create=allow), media_type="application/geo+json"
+                )
+            meta = overlays.raster_overlay(j, kind, allow_create=allow)
+        except overlays.WebViewNotCached as exc:
+            raise http(403, str(exc)) from exc
         except SurveyError as exc:
             raise http(404, str(exc)) from exc
         return RasterView.model_validate({**meta, "url": f"/jobs/{job_id}/web/{kind}/image"}).model_dump(mode="json")
@@ -305,7 +309,9 @@ def create_app(
 
         j = job_or_404(job_id)
         try:
-            meta = overlays.raster_overlay(j, kind)
+            meta = overlays.raster_overlay(j, kind, allow_create=allow)
+        except overlays.WebViewNotCached as exc:
+            raise http(403, str(exc)) from exc
         except SurveyError as exc:
             raise http(404, str(exc)) from exc
         return FileResponse(j.path(".web") / meta["png"], media_type="image/png")

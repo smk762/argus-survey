@@ -39,12 +39,17 @@ WEB_MAX_PX = 2048
 VIEW_VERSION = 2  # bump when the rendering changes, so cached views are rebuilt (2: transparent DoD zero)
 
 
-def _cache(job: Job, kind: str, suffix: str) -> tuple[Path, Path]:
+class WebViewNotCached(SurveyError):
+    """A requested web view is not in ``<job>/.web/`` and creating it is disabled."""
+
+
+def _cache(job: Job, kind: str, suffix: str, *, allow_create: bool = True) -> tuple[Path, Path]:
     product = job.sidecar.products.get(kind)
     if product is None:
         raise SurveyError(f"job {job.id!r} has no {kind!r} product")
     web = job.path(".web")
-    web.mkdir(exist_ok=True)
+    if allow_create:
+        web.mkdir(exist_ok=True)
     return web / f"{kind}.{product.sha256[:16]}.v{VIEW_VERSION}{suffix}", job.path(product.path)
 
 
@@ -60,14 +65,16 @@ def _publish(tmp: Path, final: Path) -> None:
     os.replace(tmp, final)
 
 
-def raster_overlay(job: Job, kind: str) -> dict[str, Any]:
+def raster_overlay(job: Job, kind: str, *, allow_create: bool = True) -> dict[str, Any]:
     """PNG path + the four lon/lat corners MapLibre's image source wants (TL, TR, BR, BL)."""
     if kind not in RASTER_KINDS:
         raise SurveyError(f"{kind!r} has no map view (one of {', '.join(RASTER_KINDS)})")
-    png, src = _cache(job, kind, ".png")
+    png, src = _cache(job, kind, ".png", allow_create=allow_create)
     meta_path = png.with_suffix(".json")
     if png.is_file() and meta_path.is_file():
         return json.loads(meta_path.read_text())
+    if not allow_create:
+        raise WebViewNotCached(f"{kind!r} web view is not cached and processing is disabled on this host")
     # scratch unique to this call: two requests for one view must not share (or delete) each other's files
     work = Path(tempfile.mkdtemp(prefix=f".{kind}-", dir=png.parent))
     try:
@@ -123,13 +130,15 @@ def raster_overlay(job: Job, kind: str) -> dict[str, Any]:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def vector_wgs84(job: Job, kind: str) -> Path:
+def vector_wgs84(job: Job, kind: str, *, allow_create: bool = True) -> Path:
     """A product's GeoJSON reprojected to WGS 84 (RFC 7946) for the web map."""
     if kind not in VECTOR_KINDS:
         raise SurveyError(f"{kind!r} has no map view (one of {', '.join(VECTOR_KINDS)})")
-    out, src = _cache(job, kind, ".4326.geojson")
+    out, src = _cache(job, kind, ".4326.geojson", allow_create=allow_create)
     if out.is_file():
         return out
+    if not allow_create:
+        raise WebViewNotCached(f"{kind!r} web view is not cached and processing is disabled on this host")
     # ogr2ogr writes a temp sibling unique to this call; only a finished file becomes the cached view
     tmp = out.with_name(f".{out.stem}.{uuid.uuid4().hex}.geojson")
     try:
