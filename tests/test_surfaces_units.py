@@ -197,3 +197,48 @@ def test_a_partial_re_run_keeps_the_records_of_the_surfaces_it_leaves(make, monk
     section = report_mod.section_surfaces(job)
     assert "DTM grid" in section and "cells of 0.5 m" in section
     assert "DSM grid" in section and "cells of 2.0 m" in section
+
+
+def test_failed_change_keeps_previous_dod_rasters(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    later, earlier = make("later"), make("earlier")
+    surfaces(later, res=0.5, dsm=False, chm=False)
+    surfaces(earlier, res=0.5, dsm=False, chm=False)
+    dod_path, lod_path = later.path("dod_dtm.tif"), later.path("dod_dtm_lod.tif")
+    dod_path.write_bytes(b"old-dod")
+    lod_path.write_bytes(b"old-lod")
+
+    monkeypatch.setattr(change_mod.crs_mod, "same_crs", lambda *_a: True)
+    monkeypatch.setattr(change_mod, "raster_srs", lambda _job: "EPSG:7850+5711")
+    monkeypatch.setattr(change_mod, "run", lambda *_a, **_kw: None)
+    monkeypatch.setattr(change_mod, "write_zones", lambda _z, path, *_a, **_kw: path)
+    monkeypatch.setattr(
+        change_mod,
+        "difference_volumes",
+        lambda *_a, **_kw: {
+            "compared area": {
+                "area_m2": 100.0,
+                "void_m2": 0.0,
+                "above_m3": 1.0,
+                "below_m3": 0.0,
+                "area_above_m2": 10.0,
+                "area_below_m2": 0.0,
+            }
+        },
+    )
+    monkeypatch.setattr(change_mod.rasters, "set_crs", lambda *_a, **_kw: None)
+
+    calls = 0
+
+    def fake_calc(out, *_a, **_kw):  # type: ignore[no-untyped-def]
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            out.write_bytes(b"new-dod")
+            return out
+        raise SurveyError("calc failed")
+
+    monkeypatch.setattr(change_mod.rasters, "calc", fake_calc)
+    with pytest.raises(SurveyError, match="calc failed"):
+        change_mod.change(later, earlier, surface="dtm")
+    assert dod_path.read_bytes() == b"old-dod"
+    assert lod_path.read_bytes() == b"old-lod"
