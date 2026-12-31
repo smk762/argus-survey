@@ -103,8 +103,8 @@ def test_reset_removes_unrecorded_rasters(tmp_path) -> None:  # type: ignore[no-
     assert (job.dir / ".drawn.geojson").is_file()
 
 
-def test_a_forced_ingest_unlinks_a_linked_directory(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
-    """rmtree refuses a link to a directory, which stopped the reset with some products gone and all still recorded."""
+def test_a_forced_ingest_unlinks_a_linked_output(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """A link with an output's name is dropped, never what it points at; a link of the user's own stays."""
     from argus_survey import ingest as ingest_mod
     from argus_survey.jobs import JobStore
 
@@ -116,7 +116,7 @@ def test_a_forced_ingest_unlinks_a_linked_directory(tmp_path, monkeypatch: pytes
     job = JobStore(tmp_path / "jobs").open("x", create=True)
     (job.dir / "points.copc.laz").write_bytes(b"copc")
     job.add_product("copc", "points.copc.laz", step="ingest")
-    (job.dir / "tiles").mkdir()
+    (job.dir / "dtm.tif").symlink_to(outside, target_is_directory=True)
     (job.dir / "linked").symlink_to(outside, target_is_directory=True)
 
     def stop(*_a, **_kw):  # type: ignore[no-untyped-def]
@@ -125,8 +125,62 @@ def test_a_forced_ingest_unlinks_a_linked_directory(tmp_path, monkeypatch: pytes
     monkeypatch.setattr(ingest_mod, "summarize", stop)
     with pytest.raises(SurveyError, match="past the reset"):
         ingest_mod.ingest(job, [cloud], force=True)
-    assert [p.name for p in job.dir.iterdir()] == ["job.json"]
+    assert sorted(p.name for p in job.dir.iterdir()) == ["job.json", "linked"]
     assert (outside / "keep.txt").is_file()
+
+
+def test_a_forced_ingest_keeps_the_users_files_in_the_job_dir(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """`ingest --out site --force site/raw.las`: the reset deleted raw.las before it was read, and all beside it."""
+    from argus_survey import ingest as ingest_mod
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(tmp_path).open("site", create=True)
+    (job.dir / "points.copc.laz").write_bytes(b"copc")
+    job.add_product("copc", "points.copc.laz", step="ingest")
+    (job.dir / "design").mkdir()
+    users = [job.dir / n for n in ("raw.las", "crop.geojson", "field-notes.txt", "design/pad.tif")]
+    for path in users:
+        path.write_bytes(b"user")
+
+    def stop(*_a, **_kw):  # type: ignore[no-untyped-def]
+        raise SurveyError("past the reset")
+
+    monkeypatch.setattr(ingest_mod, "summarize", stop)
+    with pytest.raises(SurveyError, match="past the reset"):
+        ingest_mod.ingest(job, [users[0]], crop=users[1], force=True)
+    assert [p.name for p in users if not p.is_file()] == []
+    assert not (job.dir / "points.copc.laz").exists()
+
+
+def test_a_forced_ingest_refuses_an_input_named_like_an_output(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """No product record names it, but the reset would delete it as a failed run's leftover."""
+    from argus_survey.ingest import ingest
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(tmp_path).open("site", create=True)
+    cloud = job.dir / "points.las"
+    cloud.write_bytes(b"raw")
+    with pytest.raises(SurveyError, match="own output"):
+        ingest(job, [cloud], force=True)
+    assert cloud.read_bytes() == b"raw"
+
+
+def test_reset_knows_every_file_name_the_steps_write() -> None:
+    """A step's new output must join JOB_OUTPUT, or a failed run's leftover outlives --force."""
+    import re
+    from pathlib import Path
+
+    from argus_survey import ingest as ingest_mod
+
+    source = "\n".join(p.read_text(encoding="utf-8") for p in Path(ingest_mod.__file__).parent.glob("*.py"))
+    written = r'(?:job\.path\(|add_product\(\s*"\w+",\s*|_store\(job, report, )"([^".][^"]*)"'
+    names = set(re.findall(written, source))
+    assert {"dtm.tif", "qa.json", "volume.json", "contours.gpkg"} <= names
+    # names built at run time, which the search above can't see
+    names |= {"points.copc.laz", "ground.copc.laz", "points.las", "points.e57", "points_las_notes.txt"}
+    names |= {"coverage_0p5.tif", "dtm_voids.tif", "dtm_filled.tif", "dod_dtm.tif", "dod_dtm_lod.tif"}
+    names |= {"change_dtm.json"}
+    assert [n for n in sorted(names) if not ingest_mod.JOB_OUTPUT.fullmatch(n)] == []
 
 
 def test_a_reset_that_cannot_delete_leaves_no_record_of_the_old_dataset(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -136,14 +190,14 @@ def test_a_reset_that_cannot_delete_leaves_no_record_of_the_old_dataset(tmp_path
     job = JobStore(tmp_path).open("x", create=True)
     (job.dir / "points.copc.laz").write_bytes(b"copc")
     job.add_product("copc", "points.copc.laz", step="ingest")
-    (job.dir / "tiles").mkdir()
 
     def fail(*_a, **_kw):  # type: ignore[no-untyped-def]
         raise OSError("device busy")
 
-    monkeypatch.setattr(ingest_mod.shutil, "rmtree", fail)
-    with pytest.raises(OSError, match="device busy"):
-        ingest_mod._reset(job)
+    with monkeypatch.context() as m:
+        m.setattr(type(job.dir), "unlink", fail)
+        with pytest.raises(OSError, match="device busy"):
+            ingest_mod._reset(job)
     assert JobStore(tmp_path).open("x").sidecar.products == {}
 
 

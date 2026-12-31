@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`ingest --force` no longer deletes your own files in the job dir.** With `--out` at the survey's folder it removed
+  every visible file and folder there, the input cloud included, before reading it. It now deletes only the recorded
+  products and files with a step's output name, and refuses an input that has such a name.
 - **API 404s no longer name the host's jobs directory.** `GET /jobs/<unknown>` (and other `HTTPException` details
   built from a `SurveyError`) now go through the same redactor as `GET /jobs/{id}` and SSE frames (`#142`).
 - **Compose passes `ARGUS_SURVEY_WORKERS` into the container**, and `SURVEY_VERSION` into the image build as
