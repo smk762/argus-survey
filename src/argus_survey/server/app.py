@@ -31,7 +31,7 @@ import os
 import re
 import threading
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -153,7 +153,11 @@ def step_result(job: Job, result: Any) -> dict[str, Any]:
         return result.model_dump(mode="json")
     if isinstance(result, Path):
         return {"path": result.relative_to(job.dir).as_posix()}
-    return dict(result)  # a mapping; anything else has no wire form and must not go out as its repr
+    # dict() would also accept a list of pairs and send that out looking valid. Only a mapping has a wire form;
+    # anything else must fail here, not go out as its repr.
+    if isinstance(result, Mapping):
+        return dict(result)
+    raise TypeError(f"step result has no wire form: {type(result).__name__}")
 
 
 def _refuse(allow_process: bool):  # noqa: ANN202 - argus_cortex Refuse

@@ -615,6 +615,31 @@ def test_a_root_used_as_a_key_is_redacted_too(roots) -> None:  # type: ignore[no
     assert r.json()["products"]["thing"]["meta"]["sources"] == {"$SURVEY_DATA_DIR/site/a.laz": {"points": 1}}
 
 
+def test_a_non_mapping_step_result_is_refused_not_coerced(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """``dict()`` turns a list of pairs into a mapping, so a step's bad return would leave as a valid ``done`` result.
+
+    Only a real mapping has a wire form; anything else is an error the client can see, not its repr.
+    """
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+
+    JobStore(roots[1]).open("j1", create=True)
+    c = client(roots, True)
+
+    def posted(value: object) -> tuple[str, dict]:  # type: ignore[type-arg]
+        monkeypatch.setattr(qa_mod, "qa", lambda job, **_kw: value)  # type: ignore[no-untyped-def]
+        return sse(c.post("/jobs/j1/qa", json={}).text)[-1]
+
+    event, done = posted({"density": 1})
+    assert event == "done" and done["result"] == {"density": 1}
+
+    for bad in ([("a", 1), ("b", 2)], ["ab", "cd"], [], None, 1, "nope"):
+        event, body = posted(bad)
+        assert event == "error", bad
+        assert body["message"] == f"internal error: TypeError: step result has no wire form: {type(bad).__name__}"
+        assert "result" not in body
+
+
 def test_done_carries_a_wire_result_for_run_and_report(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     """`run` returns a Job and `report` a Path; neither may reach a client as a repr or a host path."""
     from argus_survey import pipeline
