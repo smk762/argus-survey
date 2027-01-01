@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from argus_survey import synthetic
+from argus_survey import config, synthetic
 from argus_survey.server import create_app
 
 
@@ -656,3 +656,31 @@ def test_health_tells_the_view_cache_from_processing(roots, monkeypatch: pytest.
     assert c.post("/jobs/j1/qa", json={}).status_code == 403
     assert c.get("/jobs/j1/web/contours_geojson").status_code == 200
     assert list(job.path(".web").iterdir())  # what web_view_cache: true announces
+
+
+_READS = ("/", "/health", "/doctor", "/inputs", "/jobs", "/jobs/x", "/jobs/x/report", "/openapi.json")
+
+
+def test_a_rebound_host_reads_nothing(roots: tuple[Path, Path]) -> None:
+    """A page on a DNS name rebound to survey carries that name as Host: every read is refused, not only writes."""
+    data, jobs = roots
+    app = create_app(data_dir=data, jobs_dir=jobs, cors=True, trusted_hosts=["listed.example"])
+    client = TestClient(app)
+    for host in ("evil.example:8107", "survey.evil.example", ""):
+        for path in _READS:
+            resp = client.get(path, headers={"Host": host, "Origin": "http://localhost:3000"})
+            assert (resp.status_code, resp.json()) == (403, {"detail": "untrusted Host"}), (host, path)
+            # CORS stays outermost, so a UI can read why it was refused.
+            assert resp.headers["access-control-allow-origin"] == "http://localhost:3000"
+    for host in ("127.0.0.1:1", "[::1]:1", "localhost", "survey", "argus-survey:1", "listed.example"):
+        assert client.get("/health", headers={"Host": host}).status_code == 200, host
+
+
+def test_a_rebound_host_starts_no_processing(roots: tuple[Path, Path]) -> None:
+    refused = client(roots, allow=True).post("/jobs/x/ingest", json={}, headers={"Host": "evil.example"})
+    assert (refused.status_code, refused.json()) == (403, {"detail": "untrusted Host"})
+
+
+def test_trusted_hosts_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ARGUS_SURVEY_TRUSTED_HOSTS", "survey.lan, ")
+    assert config.trusted_hosts() == ["survey.lan"] and config.trusted_hosts([" a "]) == ["a"]
