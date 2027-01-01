@@ -197,3 +197,32 @@ def test_a_partial_re_run_keeps_the_records_of_the_surfaces_it_leaves(make, monk
     section = report_mod.section_surfaces(job)
     assert "DTM grid" in section and "cells of 0.5 m" in section
     assert "DSM grid" in section and "cells of 2.0 m" in section
+
+
+def test_two_changes_on_one_job_do_not_share_scratch(make, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """A DSM comparison that starts while a DTM one runs must leave the DTM one's rasters alone."""
+    later, earlier = make("later"), make("earlier")
+    for job in (later, earlier):
+        surfaces(job, res=0.5, dtm=True, dsm=True, chm=False)
+    monkeypatch.setattr(change_mod.crs_mod, "same_crs", lambda *_a: True)
+    monkeypatch.setattr(change_mod, "raster_srs", lambda _job: "EPSG:7850+5711")
+    scratch: list[Path] = []
+
+    def warp(argv, **_kw):  # type: ignore[no-untyped-def]
+        out = Path(argv[-1])
+        out.write_text(argv[-2])
+        if out.name != "earlier.tif":
+            return
+        scratch.append(out.parent)
+        if len(scratch) == 1:  # the DTM run has both rasters: a DSM run starts, and ends, now
+            with pytest.raises(Reached):
+                change_mod.change(later, earlier, surface="dsm")
+            assert (out.parent / "later.tif").read_text().endswith("dtm.tif")
+            assert out.read_text().endswith("dtm.tif")
+        raise Reached
+
+    monkeypatch.setattr(change_mod, "run", warp)
+    with pytest.raises(Reached):
+        change_mod.change(later, earlier, surface="dtm")
+    assert len(set(scratch)) == 2
+    assert not [p for p in later.dir.iterdir() if p.name.startswith(".change-work")]  # both cleaned up

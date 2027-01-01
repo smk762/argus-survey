@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import shutil
+import tempfile
 from pathlib import Path
 
 from argus_cortex.fs import write_atomic
@@ -108,9 +109,8 @@ def change(
     other_digest = sha256_file(against.path(SIDECAR_NAME))
     sink = job.sink
     srs = raster_srs(job)
-    work = job.path(".change-work")
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir()
+    # unique to this run: a DTM and a DSM comparison of one job must not share (or delete) each other's rasters
+    work = Path(tempfile.mkdtemp(prefix=".change-work-", dir=job.dir))
     try:
         with job.step(STEP):
             win = overlap(ga, gb)
