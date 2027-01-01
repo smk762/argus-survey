@@ -42,7 +42,7 @@ except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-survey[server]") from exc
 
 from argus_cortex.fs import write_atomic
-from argus_cortex.server import WriteGuard
+from argus_cortex.server import HostGuard, WriteGuard, constant_refuse, cross_site_refuse
 from argus_cortex.service import install_health
 from pydantic import BaseModel
 
@@ -75,8 +75,6 @@ from argus_survey.tools import ToolError, versions
 PROCESS_REFUSAL = (
     "processing is disabled on this host (set ARGUS_SURVEY_ALLOW_PROCESS=1 to enable POST /jobs/{id}/{step})"
 )
-LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 INPUT_KINDS = {
     "points": (".las", ".laz", ".e57"),
     "vectors": (".geojson", ".json", ".gpkg", ".shp", ".fgb"),
@@ -146,126 +144,9 @@ class PathRedactor:
         return value
 
 
-def _parse_host(raw: str) -> tuple[str, int | None] | None:
-    """Parse an HTTP Host authority into ``(lowercased_host, port)``, or ``None`` if malformed."""
-    if not raw or any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch in "/\\@?#" for ch in raw):
-        return None
-    if raw.startswith("["):
-        end = raw.find("]")
-        if end == -1:
-            return None
-        host = raw[1:end].lower()
-        rest = raw[end + 1 :]
-        if not host or not all(ch in "0123456789abcdef:." for ch in host):
-            return None
-        if not rest:
-            return host, None
-        if not rest.startswith(":"):
-            return None
-        port_str = rest[1:]
-    elif ":" in raw:
-        host, _, port_str = raw.partition(":")
-        host = host.lower()
-        if not host or ":" in port_str:
-            return None
-    else:
-        return raw.lower(), None
-    if not port_str.isascii() or not port_str.isdigit():
-        return None
-    port = int(port_str)
-    if not 1 <= port <= 65535:
-        return None
-    return host, port
-
-
-def _parse_origin(raw: str, *, allow_path: bool = False) -> tuple[str, str, int | None] | None:
-    """Parse an ``http(s)://host[:port]`` origin into ``(scheme, host, port)``, or ``None``."""
-    scheme, sep, rest = raw.partition("://")
-    scheme = scheme.lower()
-    if not sep or scheme not in {"http", "https"}:
-        return None
-    authority = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0] if allow_path else rest
-    parsed = _parse_host(authority)
-    if parsed is None:
-        return None
-    host, port = parsed
-    return scheme, host, port
-
-
-def _normalize_origin(scheme: str, host: str, port: int | None) -> str:
-    default_port = 80 if scheme == "http" else 443
-    rendered_host = f"[{host}]" if ":" in host else host
-    if port is None or port == default_port:
-        return f"{scheme}://{rendered_host}"
-    return f"{scheme}://{rendered_host}:{port}"
-
-
-def _allowed_hosts(origins: list[str]) -> frozenset[str]:
-    hosts = set(LOOPBACK_HOSTS)
-    for origin in origins:
-        if (parsed := _parse_origin(origin, allow_path=True)) is not None:
-            hosts.add(parsed[1])
-    return frozenset(hosts)
-
-
-class _HostGuard:
-    """Reject untrusted ``Host`` headers (DNS rebinding) and cross-origin writes."""
-
-    def __init__(
-        self,
-        app: Any,
-        *,
-        allowed_hosts: frozenset[str],
-        allowed_origins: frozenset[str],
-    ) -> None:
-        self.app = app
-        self.allowed_hosts = allowed_hosts
-        self.allowed_origins = allowed_origins
-
-    async def _reject(self, scope: dict[str, Any], send: Any, status: int, detail: str) -> None:
-        body = b"" if scope.get("method", "").upper() == "HEAD" else json.dumps({"detail": detail}).encode("utf-8")
-        await send(
-            {
-                "type": "http.response.start",
-                "status": status,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"content-length", str(len(body)).encode("ascii")),
-                ],
-            }
-        )
-        await send({"type": "http.response.body", "body": body})
-
-    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        raw_hosts = [v.decode("latin-1") for k, v in scope.get("headers", ()) if k.lower() == b"host"]
-        parsed_host = _parse_host(raw_hosts[0]) if len(raw_hosts) == 1 else None
-        if parsed_host is None or parsed_host[0] not in self.allowed_hosts:
-            await self._reject(scope, send, 400, "invalid host header")
-            return
-        if scope.get("method", "").upper() not in _SAFE_METHODS:
-            raw_origins = [v.decode("latin-1") for k, v in scope.get("headers", ()) if k.lower() == b"origin"]
-            if raw_origins:
-                parsed_origin = _parse_origin(raw_origins[0]) if len(raw_origins) == 1 else None
-                if parsed_origin is None:
-                    await self._reject(scope, send, 403, "cross-origin request refused")
-                    return
-                scheme, o_host, o_port = parsed_origin
-                default_port = 80 if scheme == "http" else 443
-                same_origin = o_host == parsed_host[0] and (o_port or default_port) == (parsed_host[1] or default_port)
-                if not same_origin and _normalize_origin(scheme, o_host, o_port) not in self.allowed_origins:
-                    await self._reject(scope, send, 403, "cross-origin request refused")
-                    return
-        await self.app(scope, receive, send)
-
-
-def _refuse(allow_process: bool):  # noqa: ANN202 - argus_cortex Refuse
-    def refuse(scope, headers) -> str | None:  # noqa: ANN001 - starlette Scope / Headers
-        return None if allow_process else PROCESS_REFUSAL
-
-    return refuse
+# The names the suite's own containers reach survey by: its ``argus.peer`` name and its compose service name. No public
+# DNS record can hold a single-label name, so a rebound page can't carry one.
+OWN_HOSTS = ("survey", "argus-survey")
 
 
 def create_app(
@@ -275,8 +156,14 @@ def create_app(
     data_dir: str | Path | None = None,
     jobs_dir: str | Path | None = None,
     allow_process: bool | None = None,
+    trusted_hosts: list[str] | None = None,
 ) -> FastAPI:
-    """Build the app. Omitted arguments fall back to the ``ARGUS_SURVEY_*`` environment."""
+    """Build the app. Omitted arguments fall back to the ``ARGUS_SURVEY_*`` environment.
+
+    Every request, reads included, is a 403 ``untrusted Host`` unless its ``Host`` is an IP literal, ``localhost``,
+    ``survey``, ``argus-survey`` or in *trusted_hosts* (DNS rebinding, ADR 0002).
+    With processing on, a write from another site's page is a 403 too, unless *cors* is on and lists its origin.
+    """
     allow = config.process_allowed(allow_process)
     data_root = config.data_dir(data_dir)
     store = JobStore(config.jobs_dir(jobs_dir))
@@ -295,29 +182,24 @@ def create_app(
         description="Point-cloud deliverables for land surveyors, with every datum and command recorded.",
         version=__version__,
     )
-    configured_origins = config.cors_origins(cors_origins)
-    allowed_hosts = _allowed_hosts(configured_origins)
-    allowed_origins = (
-        frozenset(
-            _normalize_origin(*p) for o in configured_origins if (p := _parse_origin(o, allow_path=True)) is not None
-        )
-        if cors
-        else frozenset()
+    hosts = (*config.trusted_hosts(trusted_hosts), *OWN_HOSTS)
+    origins = config.cors_origins(cors_origins) if cors else []
+    # With processing on, a page on another site must not start a step: a POST with no body needs no CORS preflight.
+    app.add_middleware(
+        WriteGuard, refuse=cross_site_refuse(origins, hosts) if allow else constant_refuse(PROCESS_REFUSAL)
     )
-    if not allow:
-        app.add_middleware(WriteGuard, refuse=_refuse(allow))
+    # Reads too: a page on a DNS name rebound to this machine could otherwise read every job and product.
+    app.add_middleware(HostGuard, trusted_hosts=hosts)
     if cors:
         from fastapi.middleware.cors import CORSMiddleware
 
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=configured_origins,
+            allow_origins=origins,
             allow_methods=["*"],
             allow_headers=["*"],
             expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
         )
-    # Outermost so DNS-rebinding Host headers are refused before CORS handles preflight or adds headers.
-    app.add_middleware(_HostGuard, allowed_hosts=allowed_hosts, allowed_origins=allowed_origins)
 
     # ── helpers ──
     def job_or_404(job_id: str) -> Job:

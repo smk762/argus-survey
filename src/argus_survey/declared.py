@@ -85,6 +85,13 @@ CORS_ORIGINS = _survey(
     example="http://localhost:3000",
     section=_SERVER,
 )
+TRUSTED_HOSTS = _survey(
+    "TRUSTED_HOSTS",
+    "Host names (no port) this server is reached by, comma-separated. A request under any other name is a 403, reads\n"
+    "included (DNS-rebinding guard). An IP, localhost, survey and argus-survey need no entry.",
+    example="survey.example.org",
+    section=_SERVER,
+)
 
 # ── Safety posture ───────────────────────────────────────────────────
 ALLOW_PROCESS = _survey(
@@ -142,6 +149,7 @@ SETTINGS: tuple[Setting, ...] = (
     VERSION,
     PORT,
     CORS_ORIGINS,
+    TRUSTED_HOSTS,
     ALLOW_PROCESS,
     DATA_DIR,
     JOBS_DIR,

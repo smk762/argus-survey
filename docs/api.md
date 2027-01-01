@@ -51,6 +51,16 @@ Clients never send filesystem paths:
 `serve --cors` allows the origins in `ARGUS_SURVEY_CORS_ORIGINS` (default `http://localhost:3000`) and exposes the
 `Range` headers that COPC streaming needs.
 
+Every request, reads and `/health` included, is a `403` `{"detail": "untrusted Host"}` unless its `Host` is an IP
+address, `localhost`, `survey`, `argus-survey` or a name in `ARGUS_SURVEY_TRUSTED_HOSTS` (comma-separated, no port).
+Otherwise a web page could point its own domain name at the API (DNS rebinding) and read your jobs
+([ADR 0002](adr/0002-refuse-an-unlisted-host-on-every-request.md)). List every other name in use: a machine name, a
+reverse proxy's public name, `host.docker.internal`, a generated container name.
+
+With processing on, a `POST` whose `Origin` is another site's is a `403` as well, so a page you visit can't start a step.
+Allowed are a request with no `Origin` (curl, a script), one from the API's own address, and an origin listed in
+`ARGUS_SURVEY_CORS_ORIGINS` when `--cors` is on. `*` in that list does not allow writes.
+
 ## Routes
 
 | Route | Returns |
