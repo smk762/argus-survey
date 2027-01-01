@@ -679,6 +679,7 @@ def test_a_rebound_host_reads_nothing(roots: tuple[Path, Path]) -> None:
 def test_a_rebound_host_starts_no_processing(roots: tuple[Path, Path]) -> None:
     refused = client(roots, allow=True).post("/jobs/x/ingest", json={}, headers={"Host": "evil.example"})
     assert (refused.status_code, refused.json()) == (403, {"detail": "untrusted Host"})
+    assert not (roots[1] / "x").exists()  # refused before the job is created
 
 
 def test_trusted_hosts_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
