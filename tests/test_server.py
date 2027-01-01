@@ -613,3 +613,27 @@ def test_a_root_used_as_a_key_is_redacted_too(roots) -> None:  # type: ignore[no
     r = client(roots, False).get("/jobs/j1")
     assert str(data) not in r.text
     assert r.json()["products"]["thing"]["meta"]["sources"] == {"$SURVEY_DATA_DIR/site/a.laz": {"points": 1}}
+
+
+def test_done_carries_a_wire_result_for_run_and_report(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """`run` returns a Job and `report` a Path; neither may reach a client as a repr or a host path."""
+    from argus_survey import pipeline
+    from argus_survey import report as report_mod
+    from argus_survey.models import JobDigest
+
+    def fake_run(job, _inputs, **_kw):  # type: ignore[no-untyped-def]
+        with job.step("report"):
+            job.path("report.html").write_text("<p>ok</p>", encoding="utf-8")
+            job.add_product("report", "report.html", step="report")
+        return job
+
+    monkeypatch.setattr(pipeline, "run_all", fake_run)
+    monkeypatch.setattr(report_mod, "report", lambda job: job.path("report.html"))
+    c = client(roots, True)
+    event, done = sse(c.post("/jobs/j1/run", json={"inputs": ["site/a.laz"]}).text)[-1]
+    assert event == "done"
+    row = JobDigest.model_validate(done["result"])
+    assert (row.job_id, row.steps_done, row.products) == ("j1", ["report"], ["report"])
+
+    event, done = sse(c.post("/jobs/j1/report", json={}).text)[-1]
+    assert event == "done" and done["result"] == {"path": "report.html"}

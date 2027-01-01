@@ -103,7 +103,7 @@ The response to a `POST` is a `text/event-stream`. Each event's `data` is JSON:
 | `step` | `StepEvent` `{step, state: start\|done, seconds}` | a step started or finished (`run` reports each of its steps) |
 | `command` | `CommandEvent` `{index, step, tool, seconds, returncode}` | one tool call finished; `index` is its 1-based place in `job.json` → `commands` |
 | `warning` | `WarningEvent` `{message}` | a warning, also appended to `job.json` → `warnings` |
-| `done` | `DoneEvent` `{job, step, result, products, warnings}` | success: the step's own report, then the job's product kinds and warnings |
+| `done` | `DoneEvent` `{job, step, result, products, warnings}` | success: the step's own report, then the job's product kinds and warnings. `run` gives the job's `JobDigest` as `result`; `report` gives `{path}`, the file's name in the job directory (fetch it with `GET /jobs/{id}/report`) |
 | `error` | `ErrorEvent` `{message, stderr}` | a refusal or tool failure; `stderr` is the failed tool's stderr tail |
 
 The stream ends after `done` or `error`. A refusal (for example a missing vertical datum, see

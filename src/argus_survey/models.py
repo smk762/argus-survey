@@ -740,7 +740,11 @@ class WarningEvent(_Model):
 
 
 class DoneEvent(_Model):
-    """SSE ``done``: the step's own report in ``result``; the job's product kinds and warnings after it."""
+    """SSE ``done``: the step's own report in ``result``; the job's product kinds and warnings after it.
+
+    ``run`` has no report of its own: its ``result`` is the job's ``JobDigest``. ``report`` gives ``{path}``, the file's
+    name in the job dir (fetch it as the product ``report``).
+    """
 
     job: str
     step: str

@@ -47,7 +47,7 @@ from argus_cortex.service import install_health
 from pydantic import BaseModel
 
 from argus_survey import __version__, config
-from argus_survey.jobs import Job, JobStore, is_safe_id
+from argus_survey.jobs import Job, JobStore, digest, is_safe_id
 from argus_survey.models import (
     SURVEY_VERSION,
     AccuracyBody,
@@ -142,6 +142,18 @@ class PathRedactor:
         if isinstance(value, list):
             return [self(v) for v in value]
         return value
+
+
+def step_result(job: Job, result: Any) -> dict[str, Any]:
+    """What a step returned, as the ``done`` event's JSON ``result``: a step's report as it is, ``run``'s job as its
+    digest (the ``GET /jobs`` row), and a file (``report``) by its name in the job dir."""
+    if isinstance(result, Job):
+        result = digest(result.sidecar)
+    if isinstance(result, BaseModel):
+        return result.model_dump(mode="json")
+    if isinstance(result, Path):
+        return {"path": result.relative_to(job.dir).as_posix()}
+    return dict(result)  # a mapping; anything else has no wire form and must not go out as its repr
 
 
 def _refuse(allow_process: bool):  # noqa: ANN202 - argus_cortex Refuse
@@ -579,11 +591,10 @@ def create_app(
             try:
                 put("start", StartEvent(job=job_id, step=step).model_dump())
                 result = runner(j, parsed)
-                payload = result.model_dump(mode="json") if isinstance(result, BaseModel) else {"result": str(result)}
                 done = DoneEvent(
                     job=job_id,
                     step=step,
-                    result=payload,
+                    result=step_result(j, result),
                     products=sorted(j.sidecar.products),
                     warnings=j.sidecar.warnings,
                 )

@@ -1225,7 +1225,7 @@
     },
     "DoneEvent": {
       "additionalProperties": false,
-      "description": "SSE ``done``: the step's own report in ``result``; the job's product kinds and warnings after it.",
+      "description": "SSE ``done``: the step's own report in ``result``; the job's product kinds and warnings after it.\n\n``run`` has no report of its own: its ``result`` is the job's ``JobDigest``. ``report`` gives ``{path}``, the file's\nname in the job dir (fetch it as the product ``report``).",
       "properties": {
         "job": {
           "title": "Job",
