@@ -16,7 +16,7 @@ from argus_cortex.fs import PathRefused, safe_join
 from argus_cortex.settings import Setting
 
 from argus_survey import declared
-from argus_survey.declared import ALLOW_PROCESS, CORS_ORIGINS, DATA_DIR, JOBS_DIR
+from argus_survey.declared import ALLOW_PROCESS, CORS_ORIGINS, DATA_DIR, JOBS_DIR, TRUSTED_HOSTS
 from argus_survey.models import SurveyError
 
 ENV_ALLOW_PROCESS = ALLOW_PROCESS.name
@@ -55,6 +55,12 @@ def cors_origins(override: list[str] | None = None) -> list[str]:
         return override
     raw = CORS_ORIGINS.get() or DEFAULT_CORS_ORIGINS
     return [o.strip() for o in raw.split(",") if o.strip()]
+
+
+def trusted_hosts(override: list[str] | None = None) -> list[str]:
+    """Host names (no port) the server answers to, besides an IP address, ``localhost`` and its own service names."""
+    names = override if override is not None else (TRUSTED_HOSTS.get() or "").split(",")
+    return [h.strip() for h in names if h.strip()]
 
 
 def process_allowed(override: bool | None = None) -> bool:
