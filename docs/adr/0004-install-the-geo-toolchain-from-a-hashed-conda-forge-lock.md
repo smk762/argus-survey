@@ -7,7 +7,7 @@ superseded-by: []
 tags: [toolchain, docker, supply-chain]
 ---
 
-# 0003. Install the geo toolchain from a hashed conda-forge lock on Ubuntu
+# 0004. Install the geo toolchain from a hashed conda-forge lock on Ubuntu
 
 ## Context and problem
 

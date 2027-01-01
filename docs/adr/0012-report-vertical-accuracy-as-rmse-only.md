@@ -7,7 +7,7 @@ superseded-by: []
 tags: [accuracy, standards]
 ---
 
-# 0011. Report vertical accuracy as RMSE only, following ASPRS Edition 2
+# 0012. Report vertical accuracy as RMSE only, following ASPRS Edition 2
 
 ## Context and problem
 

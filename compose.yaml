@@ -26,6 +26,7 @@ x-survey: &survey
     HOME: /tmp
     ARGUS_SURVEY_ALLOW_PROCESS: ${ARGUS_SURVEY_ALLOW_PROCESS:-${SURVEY_ALLOW_PROCESS:-}}
     ARGUS_SURVEY_CORS_ORIGINS: ${ARGUS_SURVEY_CORS_ORIGINS:-${SURVEY_CORS_ORIGINS:-}}
+    ARGUS_SURVEY_TRUSTED_HOSTS: ${ARGUS_SURVEY_TRUSTED_HOSTS:-}
     ARGUS_SURVEY_WORKERS: ${ARGUS_SURVEY_WORKERS:-${SURVEY_WORKERS:-}}
   # Long syntax with create_host_path: false, so a mistyped *_HOST path fails the run instead of
   # docker creating an empty root-owned directory that the container (your uid) cannot write.

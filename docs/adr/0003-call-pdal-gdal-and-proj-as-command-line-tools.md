@@ -7,7 +7,7 @@ superseded-by: []
 tags: [toolchain, dependencies, provenance]
 ---
 
-# 0002. Call PDAL, GDAL and PROJ as command-line tools, never as Python bindings
+# 0003. Call PDAL, GDAL and PROJ as command-line tools, never as Python bindings
 
 ## Context and problem
 

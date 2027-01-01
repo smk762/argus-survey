@@ -7,7 +7,7 @@ superseded-by: []
 tags: [datums, accuracy]
 ---
 
-# 0004. Refuse height-dependent steps when the vertical datum is unknown
+# 0005. Refuse height-dependent steps when the vertical datum is unknown
 
 ## Context and problem
 

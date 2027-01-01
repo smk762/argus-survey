@@ -7,7 +7,7 @@ superseded-by: []
 tags: [datums, proj]
 ---
 
-# 0005. Choose the datum transformation explicitly, and never accept a ballpark one
+# 0006. Choose the datum transformation explicitly, and never accept a ballpark one
 
 ## Context and problem
 

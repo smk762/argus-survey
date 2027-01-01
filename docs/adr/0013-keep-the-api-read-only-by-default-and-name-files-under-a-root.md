@@ -7,7 +7,7 @@ superseded-by: []
 tags: [api, security]
 ---
 
-# 0012. Keep the API read-only by default, and take names under a root, not paths
+# 0013. Keep the API read-only by default, and take names under a root, not paths
 
 ## Context and problem
 
@@ -40,6 +40,7 @@ Other options: not recorded.
 
 - Good: a server started with no settings can't be made to run a step.
 - Bad: read-only is not private. Anyone who reaches the port can read every job and product (`docs/api.md`).
+  A web page on a rebound DNS name can't: ADR-0002 refuses a Host nobody listed.
 - Bad: map views are built and cached on a GET, so read-only does not mean that nothing is written (`docs/api.md`).
 - Gap: argus-cortex ADR-0012 asks for a service token on write routes off loopback, the container's `0.0.0.0` bind
   included. Survey has none: with processing on, the variable is the only gate (`docs/api.md`).

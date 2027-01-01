@@ -7,7 +7,7 @@ superseded-by: []
 tags: [volumes, accuracy]
 ---
 
-# 0010. Compute every volume with one raster engine, and refuse hidden voids
+# 0011. Compute every volume with one raster engine, and refuse hidden voids
 
 ## Context and problem
 

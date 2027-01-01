@@ -7,16 +7,16 @@ superseded-by: []
 tags: [api, provenance, security]
 ---
 
-# 0015. Hide the host's paths in API responses, and keep `job.json` exact
+# 0016. Hide the host's paths in API responses, and keep `job.json` exact
 
 ## Context and problem
 
-`job.json` records exact paths, because it is the provenance record (ADR-0006), and the API returned it as it stood. So a
+`job.json` records exact paths, because it is the provenance record (ADR-0007), and the API returned it as it stood. So a
 client learned the host's directory layout from input paths, recorded commands and error messages (argus-survey#111).
 
 ## Decision drivers
 
-- Clients deal in names under a root, not in paths (ADR-0012).
+- Clients deal in names under a root, not in paths (ADR-0013).
 - The record on disk has to stay exact to be worth anything as provenance (argus-survey#111).
 
 ## Considered options

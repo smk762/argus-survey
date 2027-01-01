@@ -7,7 +7,7 @@ superseded-by: []
 tags: [datums, security]
 ---
 
-# 0013. Accept a CRS only as a code, URN, WKT, PROJJSON or PROJ string
+# 0014. Accept a CRS only as a code, URN, WKT, PROJJSON or PROJ string
 
 ## Context and problem
 
@@ -17,7 +17,7 @@ file and fetches `http(s)://` URLs. So a CRS field was a local file read, or an 
 
 ## Decision drivers
 
-- The API takes no filesystem paths (ADR-0012), and this was a way around that.
+- The API takes no filesystem paths (ADR-0013), and this was a way around that.
 - PROJ parameters such as `+nadgrids=` and `+geoidgrids=` open files too (argus-survey#73).
 
 ## Considered options

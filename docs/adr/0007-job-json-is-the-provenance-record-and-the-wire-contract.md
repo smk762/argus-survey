@@ -7,7 +7,7 @@ superseded-by: []
 tags: [provenance, wire, api]
 ---
 
-# 0006. Make `job.json` both the provenance record and the wire contract
+# 0007. Make `job.json` both the provenance record and the wire contract
 
 ## Context and problem
 
@@ -46,7 +46,7 @@ Other options: not recorded.
 - Bad: a change to what is recorded is a wire change. It needs the schema regenerated, and argus-sightline's types too.
 - Bad: it is one file written by every step, so steps on one job can't overlap: a second one gets a 409
   (`INVARIANTS.md`).
-- Bad: it holds the host's exact paths, which the API then has to hide (ADR-0015).
+- Bad: it holds the host's exact paths, which the API then has to hide (ADR-0016).
 
 ## When to revisit
 

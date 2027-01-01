@@ -7,7 +7,7 @@ superseded-by: []
 tags: [rasters, volumes, change]
 ---
 
-# 0008. Snap every raster to one grid, and never resample silently
+# 0009. Snap every raster to one grid, and never resample silently
 
 ## Context and problem
 

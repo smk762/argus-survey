@@ -7,7 +7,7 @@ superseded-by: []
 tags: [rasters, volumes, accuracy]
 ---
 
-# 0009. Default the DSM to IDW, not the highest point in each cell
+# 0010. Default the DSM to IDW, not the highest point in each cell
 
 ## Context and problem
 
