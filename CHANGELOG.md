@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows
 - **The `done` event of `run` and `report` carries a usable `result`.** `run` sent a Python object's repr and `report` a
   path under the `$SURVEY_JOBS_DIR` placeholder. `run` now sends the job's `JobDigest`, and `report` sends
   `{"path": "report.html"}`, relative to the job directory.
+- **Requests for a map view that isn't cached yet share one build.** Each used to start its own GDAL run, so a client
+  could multiply the CPU cost by repeating the request, with processing off too.
 - **API 404s no longer name the host's jobs directory.** `GET /jobs/<unknown>` (and other `HTTPException` details
   built from a `SurveyError`) now go through the same redactor as `GET /jobs/{id}` and SSE frames (`#142`).
 - **Compose passes `ARGUS_SURVEY_WORKERS` into the container**, and `SURVEY_VERSION` into the image build as

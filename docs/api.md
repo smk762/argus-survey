@@ -22,7 +22,9 @@ it is asked for and keep it under `<job>/.web/`. That happens whatever `ARGUS_SU
 - **How much a client can write:** one view per job, product and product version. The kinds are a fixed list and the
   routes take no options, so repeating a request adds nothing. A raster view is a PNG of at most 2048 px on its longer
   side, and a vector view is that product's GeoJSON in WGS 84.
-- **It costs CPU:** building a view runs GDAL on the server, and requests that arrive before it is cached each build it.
+- **It costs CPU:** building a view runs GDAL on the server, but only one build runs per view: requests that arrive
+  while it runs wait for it and get its result. A build writes to a scratch file and renames it into `.web/` when it is
+  complete, so a request never gets half a view.
 - **Old views are not removed:** a rebuilt product gets a new view beside the previous one. `.web/` is safe to delete.
 
 **The API has no authentication**, and `read_only` doesn't make a port safe to expose. With processing off, anyone who
