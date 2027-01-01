@@ -1226,7 +1226,7 @@
     },
     "DoneEvent": {
       "additionalProperties": false,
-      "description": "SSE ``done``: the step's own report in ``result``; the job's product kinds and warnings after it.",
+      "description": "SSE ``done``: the step's own report in ``result``; the job's product kinds and warnings after it.\n\n``run`` has no report of its own: its ``result`` is the job's ``JobDigest``. ``report`` gives ``{path}``, the file's\nname in the job dir (fetch it as the product ``report``).",
       "properties": {
         "job": {
           "title": "Job",
@@ -1685,7 +1685,7 @@
     },
     "HealthInfo": {
       "additionalProperties": false,
-      "description": "``GET /health``. ``read_only`` is true unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it.",
+      "description": "``GET /health``. ``read_only`` is true unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it.\n\nIt means no processing steps, not that nothing is written: a ``GET`` for a map view still builds it and caches it\nunder ``<job>/.web/``. The body's ``capabilities`` name the two apart: ``process`` and ``web_view_cache``.",
       "properties": {
         "read_only": {
           "title": "Read Only",

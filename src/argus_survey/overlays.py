@@ -4,7 +4,8 @@ The survey products stay in the job CRS (MGA, PCG2020, …); a web map needs EPS
 images placed by their lon/lat corners and lon/lat vectors. These are *derived views*,
 cached under ``<job>/.web/`` and rebuilt when the product's SHA256 changes. Their commands are not
 recorded in the sidecar (a GET must not change job.json), and they are never
-deliverables and never feed a computation. Raster views are coloured with a fixed ramp
+deliverables and never feed a computation. One build runs per view at a time: requests that
+arrive while it runs wait for it and get its result. Raster views are coloured with a fixed ramp
 (heights by the product's own min/max; DoD diverging around 0) so they read at a glance.
 """
 
@@ -14,7 +15,10 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +59,26 @@ def web_size(width: int, height: int, max_px: int = WEB_MAX_PX) -> list[str]:
     return ["-ts", str(max_px), "0"] if width >= height else ["-ts", "0", str(max_px)]
 
 
+_builds: dict[Path, tuple[threading.Lock, int]] = {}  # view → its lock and how many requests hold or await it
+_builds_guard = threading.Lock()
+
+
+@contextmanager
+def _one_build(view: Path) -> Iterator[None]:
+    """Serialise builds of one cached *view* in this process. Look in the cache again once inside."""
+    with _builds_guard:
+        lock, users = _builds.get(view, (threading.Lock(), 0))
+        _builds[view] = (lock, users + 1)
+    try:
+        with lock:
+            yield
+    finally:
+        with _builds_guard:
+            lock, users = _builds.pop(view)
+            if users > 1:
+                _builds[view] = (lock, users - 1)
+
+
 def _publish(tmp: Path, final: Path) -> None:
     """Move a finished file into the cache atomically, so a reader never sees half of it."""
     os.replace(tmp, final)
@@ -68,7 +92,15 @@ def raster_overlay(job: Job, kind: str) -> dict[str, Any]:
     meta_path = png.with_suffix(".json")
     if png.is_file() and meta_path.is_file():
         return json.loads(meta_path.read_text())
-    # scratch unique to this call: two requests for one view must not share (or delete) each other's files
+    with _one_build(png):
+        if png.is_file() and meta_path.is_file():
+            return json.loads(meta_path.read_text())
+        return _build_raster(kind, src, png, meta_path)
+
+
+def _build_raster(kind: str, src: Path, png: Path, meta_path: Path) -> dict[str, Any]:
+    # scratch unique to this call: two requests for one view must not share (or delete) each other's files,
+    # whichever process they run in (_one_build only knows this one)
     work = Path(tempfile.mkdtemp(prefix=f".{kind}-", dir=png.parent))
     try:
         coloured = src
@@ -130,6 +162,11 @@ def vector_wgs84(job: Job, kind: str) -> Path:
     out, src = _cache(job, kind, ".4326.geojson")
     if out.is_file():
         return out
+    with _one_build(out):
+        return out if out.is_file() else _build_vector(src, out)
+
+
+def _build_vector(src: Path, out: Path) -> Path:
     # ogr2ogr writes a temp sibling unique to this call; only a finished file becomes the cached view
     tmp = out.with_name(f".{out.stem}.{uuid.uuid4().hex}.geojson")
     try:

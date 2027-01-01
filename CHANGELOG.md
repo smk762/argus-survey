@@ -29,6 +29,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The `done` event of `run` and `report` carries a usable `result`.** `run` sent a Python object's repr and `report` a
+  path under the `$SURVEY_JOBS_DIR` placeholder. `run` now sends the job's `JobDigest`, and `report` sends
+  `{"path": "report.html"}`, relative to the job directory.
+- **Requests for a map view that isn't cached yet share one build.** Each used to start its own GDAL run, so a client
+  could multiply the CPU cost by repeating the request, with processing off too.
+- **`GET /health` tells the map-view cache from processing.** `read_only` only ever meant "no steps", while a map-view
+  request writes its cache either way. `capabilities` is now `{"process": …, "web_view_cache": true}` (it was empty).
 - **Two `change` runs on one job no longer delete each other's working rasters.** Each run now has its own scratch
   directory; they shared `.change-work`, which every run wiped as it started and ended.
 - **A failed `contours` re-run no longer leaves `job.json` naming contours that are gone.** The previous run's
