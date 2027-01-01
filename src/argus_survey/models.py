@@ -684,7 +684,11 @@ class EmptyBody(_Model):
 
 
 class HealthInfo(_Model):
-    """``GET /health``. ``read_only`` is true unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it."""
+    """``GET /health``. ``read_only`` is true unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it.
+
+    It means no processing steps, not that nothing is written: a ``GET`` for a map view still builds it and caches it
+    under ``<job>/.web/``. The body's ``capabilities`` name the two apart: ``process`` and ``web_view_cache``.
+    """
 
     status: Literal["ok"] = "ok"
     service: Literal["argus-survey"] = "argus-survey"

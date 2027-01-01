@@ -637,3 +637,22 @@ def test_done_carries_a_wire_result_for_run_and_report(roots, monkeypatch: pytes
 
     event, done = sse(c.post("/jobs/j1/report", json={}).text)[-1]
     assert event == "done" and done["result"] == {"path": "report.html"}
+
+
+def test_health_tells_the_view_cache_from_processing(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """`read_only` says no steps run; a map view is still built and cached, and health must say so."""
+    from argus_survey import overlays
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(roots[1]).open("j1", create=True)
+    job.path("contours.geojson").write_text("{}", encoding="utf-8")
+    job.add_product("contours_geojson", "contours.geojson", step="contours")
+    monkeypatch.setattr(overlays, "run", lambda argv, **_kw: Path(argv[-2]).write_text("{}"))
+    for allow in (False, True):
+        health = client(roots, allow).get("/health").json()
+        assert health["capabilities"] == {"process": allow, "web_view_cache": True}
+        assert health["read_only"] is (not allow)
+    c = client(roots, False)
+    assert c.post("/jobs/j1/qa", json={}).status_code == 403
+    assert c.get("/jobs/j1/web/contours_geojson").status_code == 200
+    assert list(job.path(".web").iterdir())  # what web_view_cache: true announces

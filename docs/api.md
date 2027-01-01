@@ -11,7 +11,8 @@ defined in one JSON Schema,
 Every `POST` is refused with `403` and
 `{"detail": "processing is disabled on this host (set ARGUS_SURVEY_ALLOW_PROCESS=1 …)"}` unless `ARGUS_SURVEY_ALLOW_PROCESS`
 is `1`, `true`, `yes` or `on`. `GET /health` reports the posture as `read_only` (`not ARGUS_SURVEY_ALLOW_PROCESS`), and
-clients disable their write controls on it.
+clients disable their write controls on it. Its `capabilities` say the same in two parts: `process` is whether steps
+run, and `web_view_cache` is whether a read may write the map-view cache described next (always `true`).
 
 **Two GET routes write a cache.** `GET /jobs/{id}/web/{kind}` and `…/image` build a [map view](#routes) the first time
 it is asked for and keep it under `<job>/.web/`. That happens whatever `ARGUS_SURVEY_ALLOW_PROCESS` says, so
@@ -108,7 +109,12 @@ The response to a `POST` is a `text/event-stream`. Each event's `data` is JSON:
 | `done` | `DoneEvent` `{job, step, result, products, warnings}` | success: the step's own report, then the job's product kinds and warnings. `run` gives the job's `JobDigest` as `result`; `report` gives `{path}`, the file's name in the job directory (fetch it with `GET /jobs/{id}/report`) |
 | `error` | `ErrorEvent` `{message, stderr}` | a refusal or tool failure; `stderr` is the failed tool's stderr tail |
 
-The stream ends after `done` or `error`. A refusal (for example a missing vertical datum, see
+**A `200` means the step was accepted, not that it worked.** What can be checked before the step starts has an HTTP
+status and no stream: `400` (a bad job id, a name outside the data root), `403` (processing is off), `404` (no such
+job, step or file), `409` (the job is busy) and `422` (a bad body). Everything after that arrives in a `200` stream, so
+read it to its last event: only `done` is success.
+
+The stream ends after `done` or `error`. A refusal the step itself makes (for example a missing vertical datum, see
 [Datums](datums.md#what-is-refused)) arrives as `error` with the same sentence the CLI prints.
 
 An `ingest` or `run` refused in the stream has already created its job, which stays with the commands run so far. If

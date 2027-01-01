@@ -258,6 +258,8 @@ def create_app(
         service="argus-survey",
         version=__version__,
         wire={"survey_version": str(SURVEY_VERSION)},
+        # read_only is about the steps alone: a GET for a map view caches it under <job>/.web/ either way
+        capabilities={"process": allow, "web_view_cache": True},
         read_only=not allow,
         extra=health_extra,
     )

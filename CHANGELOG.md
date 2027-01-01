@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
   `{"path": "report.html"}`, relative to the job directory.
 - **Requests for a map view that isn't cached yet share one build.** Each used to start its own GDAL run, so a client
   could multiply the CPU cost by repeating the request, with processing off too.
+- **`GET /health` tells the map-view cache from processing.** `read_only` only ever meant "no steps", while a map-view
+  request writes its cache either way. `capabilities` is now `{"process": …, "web_view_cache": true}` (it was empty).
 - **API 404s no longer name the host's jobs directory.** `GET /jobs/<unknown>` (and other `HTTPException` details
   built from a `SurveyError`) now go through the same redactor as `GET /jobs/{id}` and SSE frames (`#142`).
 - **Compose passes `ARGUS_SURVEY_WORKERS` into the container**, and `SURVEY_VERSION` into the image build as
