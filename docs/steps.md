@@ -43,6 +43,10 @@ Point count, density, class and return histograms, outliers, coverage boundary a
 **Writes** `qa.json`, `density.tif`, `coverage.tif`, `boundary.geojson` (hexbin coverage, edge sized from the
 density) and `gaps.geojson`. Outliers are counted per tile at 3σ, and only counted: `ground` flags them.
 
+`qa.json` holds two measures of coverage. `coverage_area_m2` is the boundary polygon's area. `density.covered_cells`
+counts the density cells whose centre is inside that boundary, and is what `gaps.percent_of_coverage` divides by, so
+working the percentage out from the area gives a slightly different figure.
+
 ## ground
 
 Classifies ground on buffered tiles. Every point is kept, reclassified.
@@ -98,8 +102,8 @@ Stockpile volumes over one or more polygons, against a base.
 | `--allow-voids` | accept more than 5 % voids under a polygon (counted as zero) |
 | `--resample`, `--base-vertical` | for a `surface:` base: warp a misaligned one (recorded); state the datum of one that declares none |
 
-**Writes** `volume.json`: per zone the area, volume above and below the base, net, void %, base description
-and fit RMS, in grid units and ground-scaled. **Refuses** without a vertical datum, over 5 % voids, and a base
+**Writes** `volume.json`: per zone the area, volume above and below the base, net, void %, base description,
+fit RMS and [the uncertainty it gives the volume](methods.md#volume-bases), in grid units and ground-scaled. **Refuses** without a vertical datum, over 5 % voids, and a base
 raster in another CRS or on another grid.
 
 ## cutfill

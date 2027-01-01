@@ -42,12 +42,12 @@ except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-survey[server]") from exc
 
 from argus_cortex.fs import write_atomic
-from argus_cortex.server import WriteGuard
+from argus_cortex.server import HostGuard, WriteGuard
 from argus_cortex.service import install_health
 from pydantic import BaseModel
 
 from argus_survey import __version__, config
-from argus_survey.jobs import Job, JobStore, is_safe_id
+from argus_survey.jobs import Job, JobStore, digest, is_safe_id
 from argus_survey.models import (
     SURVEY_VERSION,
     AccuracyBody,
@@ -144,11 +144,28 @@ class PathRedactor:
         return value
 
 
+def step_result(job: Job, result: Any) -> dict[str, Any]:
+    """What a step returned, as the ``done`` event's JSON ``result``: a step's report as it is, ``run``'s job as its
+    digest (the ``GET /jobs`` row), and a file (``report``) by its name in the job dir."""
+    if isinstance(result, Job):
+        result = digest(result.sidecar)
+    if isinstance(result, BaseModel):
+        return result.model_dump(mode="json")
+    if isinstance(result, Path):
+        return {"path": result.relative_to(job.dir).as_posix()}
+    return dict(result)  # a mapping; anything else has no wire form and must not go out as its repr
+
+
 def _refuse(allow_process: bool):  # noqa: ANN202 - argus_cortex Refuse
     def refuse(scope, headers) -> str | None:  # noqa: ANN001 - starlette Scope / Headers
         return None if allow_process else PROCESS_REFUSAL
 
     return refuse
+
+
+# The names the suite's own containers reach survey by: its ``argus.peer`` name and its compose service name. No public
+# DNS record can hold a single-label name, so a rebound page can't carry one.
+OWN_HOSTS = ("survey", "argus-survey")
 
 
 def create_app(
@@ -158,8 +175,13 @@ def create_app(
     data_dir: str | Path | None = None,
     jobs_dir: str | Path | None = None,
     allow_process: bool | None = None,
+    trusted_hosts: list[str] | None = None,
 ) -> FastAPI:
-    """Build the app. Omitted arguments fall back to the ``ARGUS_SURVEY_*`` environment."""
+    """Build the app. Omitted arguments fall back to the ``ARGUS_SURVEY_*`` environment.
+
+    Every request, reads included, is a 403 ``untrusted Host`` unless its ``Host`` is an IP literal, ``localhost``,
+    ``survey``, ``argus-survey`` or in *trusted_hosts* (DNS rebinding, ADR 0002).
+    """
     allow = config.process_allowed(allow_process)
     data_root = config.data_dir(data_dir)
     store = JobStore(config.jobs_dir(jobs_dir))
@@ -180,6 +202,8 @@ def create_app(
     )
     if not allow:
         app.add_middleware(WriteGuard, refuse=_refuse(allow))
+    # Reads too: a page on a DNS name rebound to this machine could otherwise read every job and product.
+    app.add_middleware(HostGuard, trusted_hosts=(*config.trusted_hosts(trusted_hosts), *OWN_HOSTS))
     if cors:
         from fastapi.middleware.cors import CORSMiddleware
 
@@ -246,6 +270,8 @@ def create_app(
         service="argus-survey",
         version=__version__,
         wire={"survey_version": str(SURVEY_VERSION)},
+        # read_only is about the steps alone: a GET for a map view caches it under <job>/.web/ either way
+        capabilities={"process": allow, "web_view_cache": True},
         read_only=not allow,
         extra=health_extra,
     )
@@ -579,11 +605,10 @@ def create_app(
             try:
                 put("start", StartEvent(job=job_id, step=step).model_dump())
                 result = runner(j, parsed)
-                payload = result.model_dump(mode="json") if isinstance(result, BaseModel) else {"result": str(result)}
                 done = DoneEvent(
                     job=job_id,
                     step=step,
-                    result=payload,
+                    result=step_result(j, result),
                     products=sorted(j.sidecar.products),
                     warnings=j.sidecar.warnings,
                 )

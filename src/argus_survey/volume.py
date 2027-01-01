@@ -18,7 +18,7 @@ Sign conventions are stated in every report:
 
 Bases for a stockpile: ``plane`` (least-squares plane through the surface heights sampled
 along the polygon boundary — its RMS residual is reported as an indicator of how well a
-plane fits the toe), ``lowest-perimeter`` (horizontal plane at the lowest boundary height),
+plane fits the toe, and RMS × area as the volume's uncertainty from the base), ``lowest-perimeter`` (horizontal plane at the lowest boundary height),
 or ``surface:<tif>`` (another grid, which must align exactly).
 """
 
@@ -49,6 +49,7 @@ log = structlog.get_logger(__name__)
 
 STEP = "volume"
 MAX_VOID_PERCENT = 5.0
+MAX_BASE_UNCERTAINTY_PERCENT = 10.0  # of the net volume; above it the zone gets a warning
 METHOD = (
     "per-cell (upper − lower) × cell area, summed separately for positive and negative cells; boundary cells "
     "weighted by the fraction inside the polygon (gdal raster zonal-stats --pixels fractional)"
@@ -155,6 +156,9 @@ def difference_volumes(
 
 def zone_volume(name: str, v: dict[str, float], base: str, **extra: Any) -> ZoneVolume:
     area = v["area_m2"]
+    rms = extra.get("base_fit_rms_m")
+    if rms is not None:
+        extra["base_uncertainty_m3"] = round(rms * max(area - v["void_m2"], 0.0), 3)
     return ZoneVolume(
         name=name,
         area_m2=round(area, 3),
@@ -166,6 +170,18 @@ def zone_volume(name: str, v: dict[str, float], base: str, **extra: Any) -> Zone
         void_percent=round(100.0 * v["void_m2"] / area, 3) if area > 0 else 100.0,
         base=base,
         **extra,
+    )
+
+
+def warn_if_base_dominates(job: Job, z: ZoneVolume) -> None:
+    """Flag a zone whose plane base is too poor a fit for its volume to be relied on."""
+    u = z.base_uncertainty_m3
+    if u is None or u <= abs(z.net_m3) * MAX_BASE_UNCERTAINTY_PERCENT / 100:
+        return
+    share = f", {100 * u / abs(z.net_m3):.0f}% of the net volume" if z.net_m3 else ""
+    job.warn(
+        f"{z.name}: low-confidence volume. The boundary heights are {z.base_fit_rms_m} m RMS off the plane base, which "
+        f"is ±{u:,.{z.volume_decimals}f} m³ over the zone{share}; use a surveyed base (surface:<raster>) if there is one"
     )
 
 
@@ -417,6 +433,7 @@ def volume(
                         f"{MAX_VOID_PERCENT}%); fill voids (surfaces --fill-voids) or pass --allow-voids, which "
                         "counts voids as zero volume"
                     )
+                warn_if_base_dominates(job, zv)
                 results.append(zv)
 
             report = VolumeReport(

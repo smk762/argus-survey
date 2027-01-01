@@ -11,7 +11,8 @@ defined in one JSON Schema,
 Every `POST` is refused with `403` and
 `{"detail": "processing is disabled on this host (set ARGUS_SURVEY_ALLOW_PROCESS=1 …)"}` unless `ARGUS_SURVEY_ALLOW_PROCESS`
 is `1`, `true`, `yes` or `on`. `GET /health` reports the posture as `read_only` (`not ARGUS_SURVEY_ALLOW_PROCESS`), and
-clients disable their write controls on it.
+clients disable their write controls on it. Its `capabilities` say the same in two parts: `process` is whether steps
+run, and `web_view_cache` is whether a read may write the map-view cache described next (always `true`).
 
 **Two GET routes write a cache.** `GET /jobs/{id}/web/{kind}` and `…/image` build a [map view](#routes) the first time
 it is asked for and keep it under `<job>/.web/`. That happens whatever `ARGUS_SURVEY_ALLOW_PROCESS` says, so
@@ -22,7 +23,9 @@ it is asked for and keep it under `<job>/.web/`. That happens whatever `ARGUS_SU
 - **How much a client can write:** one view per job, product and product version. The kinds are a fixed list and the
   routes take no options, so repeating a request adds nothing. A raster view is a PNG of at most 2048 px on its longer
   side, and a vector view is that product's GeoJSON in WGS 84.
-- **It costs CPU:** building a view runs GDAL on the server, and requests that arrive before it is cached each build it.
+- **It costs CPU:** building a view runs GDAL on the server, but only one build runs per view: requests that arrive
+  while it runs wait for it and get its result. A build writes to a scratch file and renames it into `.web/` when it is
+  complete, so a request never gets half a view.
 - **Old views are not removed:** a rebuilt product gets a new view beside the previous one. `.web/` is safe to delete.
 
 **The API has no authentication**, and `read_only` doesn't make a port safe to expose. With processing off, anyone who
@@ -50,6 +53,12 @@ Clients never send filesystem paths:
 
 `serve --cors` allows the origins in `ARGUS_SURVEY_CORS_ORIGINS` (default `http://localhost:3000`) and exposes the
 `Range` headers that COPC streaming needs.
+
+Every request, reads and `/health` included, is a `403` `{"detail": "untrusted Host"}` unless its `Host` is an IP
+address, `localhost`, `survey`, `argus-survey` or a name in `ARGUS_SURVEY_TRUSTED_HOSTS` (comma-separated, no port).
+Otherwise a web page could point its own domain name at the API (DNS rebinding) and read your jobs
+([ADR 0002](adr/0002-refuse-an-unlisted-host-on-every-request.md)). List every other name in use: a machine name, a
+reverse proxy's public name, `host.docker.internal`, a generated container name.
 
 ## Routes
 
@@ -103,10 +112,15 @@ The response to a `POST` is a `text/event-stream`. Each event's `data` is JSON:
 | `step` | `StepEvent` `{step, state: start\|done, seconds}` | a step started or finished (`run` reports each of its steps) |
 | `command` | `CommandEvent` `{index, step, tool, seconds, returncode}` | one tool call finished; `index` is its 1-based place in `job.json` → `commands` |
 | `warning` | `WarningEvent` `{message}` | a warning, also appended to `job.json` → `warnings` |
-| `done` | `DoneEvent` `{job, step, result, products, warnings}` | success: the step's own report, then the job's product kinds and warnings |
+| `done` | `DoneEvent` `{job, step, result, products, warnings}` | success: the step's own report, then the job's product kinds and warnings. `run` gives the job's `JobDigest` as `result`; `report` gives `{path}`, the file's name in the job directory (fetch it with `GET /jobs/{id}/report`) |
 | `error` | `ErrorEvent` `{message, stderr}` | a refusal or tool failure; `stderr` is the failed tool's stderr tail |
 
-The stream ends after `done` or `error`. A refusal (for example a missing vertical datum, see
+**A `200` means the step was accepted, not that it worked.** What can be checked before the step starts has an HTTP
+status and no stream: `400` (a bad job id, a name outside the data root), `403` (processing is off), `404` (no such
+job, step or file), `409` (the job is busy) and `422` (a bad body). Everything after that arrives in a `200` stream, so
+read it to its last event: only `done` is success.
+
+The stream ends after `done` or `error`. A refusal the step itself makes (for example a missing vertical datum, see
 [Datums](datums.md#what-is-refused)) arrives as `error` with the same sentence the CLI prints.
 
 An `ingest` or `run` refused in the stream has already created its job, which stays with the commands run so far. If

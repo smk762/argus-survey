@@ -18,7 +18,9 @@ The ``change``/``dod``/``dod_lod`` products and ``sidecar.change`` name the most
 from __future__ import annotations
 
 import math
+import os
 import shutil
+import tempfile
 from pathlib import Path
 
 from argus_cortex.fs import write_atomic
@@ -108,9 +110,8 @@ def change(
     other_digest = sha256_file(against.path(SIDECAR_NAME))
     sink = job.sink
     srs = raster_srs(job)
-    work = job.path(".change-work")
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir()
+    # unique to this run: a DTM and a DSM comparison of one job must not share (or delete) each other's rasters
+    work = Path(tempfile.mkdtemp(prefix=".change-work-", dir=job.dir))
     try:
         with job.step(STEP):
             win = overlap(ga, gb)
@@ -147,17 +148,16 @@ def change(
 
             void = "isnodata(A) || isnodata(B)"
             dod, dod_lod, report_name = f"dod_{surface}.tif", f"dod_{surface}_lod.tif", f"change_{surface}.json"
+            dod_tmp, dod_lod_tmp = work / dod, work / dod_lod
+            rasters.calc(dod_tmp, f"{void} ? {rasters.NODATA!r} : A - B", {"A": up, "B": lo}, sink=sink, step=STEP)
             rasters.calc(
-                job.path(dod), f"{void} ? {rasters.NODATA!r} : A - B", {"A": up, "B": lo}, sink=sink, step=STEP
-            )
-            rasters.calc(
-                job.path(dod_lod),
+                dod_lod_tmp,
                 f"{void} ? {rasters.NODATA!r} : (abs(A - B) < {lod_m!r} ? 0 : A - B)",
                 {"A": up, "B": lo},
                 sink=sink,
                 step=STEP,
             )
-            for p in (job.path(dod), job.path(dod_lod)):
+            for p in (dod_tmp, dod_lod_tmp):
                 rasters.set_crs(p, srs, sink=sink, step=STEP)
 
             area = v["area_m2"]
@@ -182,6 +182,8 @@ def change(
             )
             job.sidecar.change = report
             job.sidecar.changes = [c for c in job.sidecar.changes if c.surface != surface] + [report]
+            os.replace(dod_tmp, job.path(dod))
+            os.replace(dod_lod_tmp, job.path(dod_lod))
             write_atomic(job.path(report_name), report.model_dump_json(indent=2))
             desc = f"{surface.upper()} change against {against.id}"
             dod_desc = f"{surface.upper()} of difference (later − earlier)"

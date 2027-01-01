@@ -6,11 +6,39 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking:** every request, `GET` and `/health` included, is refused with `403` `untrusted Host` unless its `Host`
+  is an IP address, `localhost`, `survey`, `argus-survey` or a name in `ARGUS_SURVEY_TRUSTED_HOSTS`, a new setting. A
+  web page that pointed its own domain name at survey (DNS rebinding) could read your jobs and their products.
+  **Migration:** if a browser, proxy, probe or another service reaches survey by any other name (a machine name,
+  `host.docker.internal`, a generated container name), add that name to `ARGUS_SURVEY_TRUSTED_HOSTS`.
+
+### Added
+
+- **A stockpile volume on a plane base carries its uncertainty.** `base_uncertainty_m3` is the base's fit RMS times the
+  zone's area. Above 10 % of the net volume the job gets a low-confidence warning, and the report and CLI no longer
+  print decimals it doesn't support. The wire schema gains the optional field, so argus-sightline should regenerate
+  its types.
+- **`qa.json` says what its gap percentage divides by.** The wire schema and the docs state that
+  `gaps.percent_of_coverage` is over `density.covered_cells`, not `coverage_area_m2`. No figure changes.
+
 ### Fixed
 
 - **`ingest --force` no longer deletes your own files in the job dir.** With `--out` at the survey's folder it removed
   every visible file and folder there, the input cloud included, before reading it. It now deletes only the recorded
   products and files with a step's output name, and refuses an input that has such a name.
+- **The `done` event of `run` and `report` carries a usable `result`.** `run` sent a Python object's repr and `report` a
+  path under the `$SURVEY_JOBS_DIR` placeholder. `run` now sends the job's `JobDigest`, and `report` sends
+  `{"path": "report.html"}`, relative to the job directory.
+- **Requests for a map view that isn't cached yet share one build.** Each used to start its own GDAL run, so a client
+  could multiply the CPU cost by repeating the request, with processing off too.
+- **`GET /health` tells the map-view cache from processing.** `read_only` only ever meant "no steps", while a map-view
+  request writes its cache either way. `capabilities` is now `{"process": …, "web_view_cache": true}` (it was empty).
+- **Two `change` runs on one job no longer delete each other's working rasters.** Each run now has its own scratch
+  directory; they shared `.change-work`, which every run wiped as it started and ended.
+- **A failed `contours` re-run no longer leaves `job.json` naming contours that are gone.** The previous run's
+  products and `sidecar.contours` are dropped before its files are deleted, as `surfaces` does.
 - **API 404s no longer name the host's jobs directory.** `GET /jobs/<unknown>` (and other `HTTPException` details
   built from a `SurveyError`) now go through the same redactor as `GET /jobs/{id}` and SSE frames (`#142`).
 - **Compose passes `ARGUS_SURVEY_WORKERS` into the container**, and `SURVEY_VERSION` into the image build as

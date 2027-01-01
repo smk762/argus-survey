@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -49,3 +51,55 @@ def test_failed_vector_view_is_not_cached(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(overlays, "run", ok)
     out = overlays.vector_wgs84(job, "contours_geojson")
     assert out.is_file() and [p.name for p in (job.dir / ".web").iterdir()] == [out.name]
+
+
+def _together(n: int, call) -> list:  # type: ignore[no-untyped-def,type-arg]
+    with ThreadPoolExecutor(n) as pool:
+        return [f.result(timeout=10) for f in [pool.submit(call) for _ in range(n)]]
+
+
+@pytest.mark.parametrize("kind", ["contours_geojson", "hillshade"])
+def test_requests_for_one_uncached_view_share_one_build(  # type: ignore[no-untyped-def]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from argus_survey.server import create_app
+
+    job = _job_with_contours(tmp_path)
+    (job.dir / "hillshade.tif").write_text("hillshade")
+    job.add_product("hillshade", "hillshade.tif", step="surfaces")
+    builds: list[str] = []
+
+    def slow(argv, **_kw):  # type: ignore[no-untyped-def]
+        if argv[0] in ("ogr2ogr", "gdalwarp"):
+            builds.append(argv[0])
+            time.sleep(0.3)  # long enough for the other requests to arrive
+        Path(argv[-2] if argv[0] == "ogr2ogr" else argv[-1]).write_text("{}")
+
+    monkeypatch.setattr(overlays, "run", slow)
+    monkeypatch.setattr(overlays.rasters, "info", lambda *_a, **_kw: {"size": [10, 10]})
+    ring = [[115, -31], [115, -32], [116, -32], [116, -31], [115, -31]]
+    monkeypatch.setattr(overlays, "run_json", lambda *_a, **_kw: {"wgs84Extent": {"coordinates": [ring]}})
+    # processing off: the reads anyone who reaches the port can make
+    c = TestClient(create_app(data_dir=tmp_path, jobs_dir=tmp_path, allow_process=False))
+    replies = _together(6, lambda: c.get(f"/jobs/x/web/{kind}"))
+    assert [r.status_code for r in replies] == [200] * 6
+    assert len({r.text for r in replies}) == 1
+    assert len(builds) == 1
+    assert overlays._builds == {}  # no lock outlives its requests
+
+
+def test_a_failed_build_does_not_block_the_next_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    job = _job_with_contours(tmp_path)
+
+    def broken(_argv, **_kw):  # type: ignore[no-untyped-def]
+        raise overlays.SurveyError("ogr2ogr exited 1")
+
+    monkeypatch.setattr(overlays, "run", broken)
+    for _ in range(2):
+        with pytest.raises(overlays.SurveyError):
+            overlays.vector_wgs84(job, "contours_geojson")
+    assert overlays._builds == {}
+    monkeypatch.setattr(overlays, "run", lambda argv, **_kw: Path(argv[-2]).write_text("{}"))
+    assert overlays.vector_wgs84(job, "contours_geojson").is_file()

@@ -30,6 +30,9 @@ def contours(job: Job, *, interval: float, index: int | None = 5, source: str = 
         raw = job.path(".contours_raw.gpkg")
         gpkg = job.path("contours.gpkg")
         geojson = job.path("contours.geojson")
+        # the last run's records go before its files: a re-run that fails must not leave job.json naming them
+        job.sidecar.contours = None
+        job.drop_products("contours", "contours_geojson")
         for p in (raw, gpkg, geojson):
             p.unlink(missing_ok=True)
         run(
