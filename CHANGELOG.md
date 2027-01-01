@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A stockpile volume on a plane base carries its uncertainty.** `base_uncertainty_m3` is the base's fit RMS times the
+  zone's area. Above 10 % of the net volume the job gets a low-confidence warning, and the report and CLI no longer
+  print decimals it doesn't support. The wire schema gains the optional field, so argus-sightline should regenerate
+  its types.
+- **`qa.json` says what its gap percentage divides by.** The wire schema and the docs state that
+  `gaps.percent_of_coverage` is over `density.covered_cells`, not `coverage_area_m2`. No figure changes.
+
 ### Fixed
 
 - **The `done` event of `run` and `report` carries a usable `result`.** `run` sent a Python object's repr and `report` a
@@ -15,6 +24,10 @@ All notable changes to this project are documented here. The format follows
   could multiply the CPU cost by repeating the request, with processing off too.
 - **`GET /health` tells the map-view cache from processing.** `read_only` only ever meant "no steps", while a map-view
   request writes its cache either way. `capabilities` is now `{"process": …, "web_view_cache": true}` (it was empty).
+- **Two `change` runs on one job no longer delete each other's working rasters.** Each run now has its own scratch
+  directory; they shared `.change-work`, which every run wiped as it started and ended.
+- **A failed `contours` re-run no longer leaves `job.json` naming contours that are gone.** The previous run's
+  products and `sidecar.contours` are dropped before its files are deleted, as `surfaces` does.
 - **API 404s no longer name the host's jobs directory.** `GET /jobs/<unknown>` (and other `HTTPException` details
   built from a `SurveyError`) now go through the same redactor as `GET /jobs/{id}` and SSE frames (`#142`).
 - **Compose passes `ARGUS_SURVEY_WORKERS` into the container**, and `SURVEY_VERSION` into the image build as

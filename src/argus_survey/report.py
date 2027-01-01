@@ -453,9 +453,9 @@ def _volume_table(v: VolumeReport) -> str:
         [
             e(z.name),
             e(f"{z.area_m2:,.2f}"),
-            e(f"{z.above_m3:,.2f}"),
-            e(f"{z.below_m3:,.2f}"),
-            e(f"{z.net_m3:,.2f}"),
+            e(f"{z.above_m3:,.{z.volume_decimals}f}"),
+            e(f"{z.below_m3:,.{z.volume_decimals}f}"),
+            e(f"{z.net_m3:,.{z.volume_decimals}f}"),
             e(f"{z.void_percent:.2f}"),
         ]
         for z in v.zones
@@ -466,9 +466,9 @@ def _volume_table(v: VolumeReport) -> str:
             [
                 e(z.name),
                 e(f"{z.ground_area_m2:,.2f}"),
-                e(f"{z.ground_above_m3:,.2f}"),
-                e(f"{z.ground_below_m3:,.2f}"),
-                e(f"{z.ground_net_m3:,.2f}"),
+                e(f"{z.ground_above_m3:,.{z.volume_decimals}f}"),
+                e(f"{z.ground_below_m3:,.{z.volume_decimals}f}"),
+                e(f"{z.ground_net_m3:,.{z.volume_decimals}f}"),
             ]
             for z in v.zones
             if z.ground_area_m2 is not None
@@ -481,6 +481,11 @@ def _volume_table(v: VolumeReport) -> str:
         + (
             f" — fit RMS {z.base_fit_rms_m} m over {z.boundary_samples} boundary heights"
             if z.base_fit_rms_m is not None
+            else ""
+        )
+        + (
+            f"; volume uncertainty from the base ±{z.base_uncertainty_m3:,.{max(z.volume_decimals, 1)}f} m³ (RMS × area)"
+            if z.base_uncertainty_m3 is not None
             else ""
         )
         + "</li>"

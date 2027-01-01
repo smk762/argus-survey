@@ -365,7 +365,10 @@ class DensityStats(_Model):
     p5: float
     p50: float
     p95: float
-    covered_cells: int
+    covered_cells: int = Field(
+        description="Density cells whose centre is inside the coverage boundary, empty ones included: what "
+        "gaps.percent_of_coverage divides by. Times res² it is close to, not equal to, coverage_area_m2."
+    )
 
 
 class GapStats(_Model):
@@ -373,7 +376,10 @@ class GapStats(_Model):
     threshold_rule: str
     cells: int
     area_m2: float
-    percent_of_coverage: float
+    percent_of_coverage: float = Field(
+        description="100 × cells / density.covered_cells: whole cells over whole cells. Not area_m2 / coverage_area_m2: "
+        "that divides by the boundary polygon's own area, which differs along its edge."
+    )
 
 
 class OutlierStats(_Model):
@@ -386,7 +392,10 @@ class OutlierStats(_Model):
 class QaReport(_Model):
     points: int
     bounds: Bounds3D
-    coverage_area_m2: float
+    coverage_area_m2: float = Field(
+        description="Area of the coverage boundary polygon (boundary.geojson). Cell statistics use "
+        "density.covered_cells instead, the density cells whose centre is inside it."
+    )
     coverage_hex_edge: float
     source_type: SourceType
     density: DensityStats
@@ -475,6 +484,20 @@ class ZoneVolume(_Model):
     ground_net_m3: float | None = None
     base_fit_rms_m: float | None = None  # plane bases: RMS of boundary heights about the fitted plane
     boundary_samples: int | None = None
+    # plane bases: base_fit_rms_m × the area with values, i.e. how far the volumes move if the whole base is off by
+    # its fit RMS. A conservative figure for the base alone, not a confidence interval; None: not estimated.
+    base_uncertainty_m3: float | None = Field(
+        default=None,
+        ge=0,
+        description="Plane bases: base_fit_rms_m times the zone's area with values, the change in volume if the whole "
+        "base is off by its fit RMS. Conservative, and for the base alone. Null: not estimated (other bases).",
+    )
+
+    @property
+    def volume_decimals(self) -> int:
+        """Decimals worth showing for this zone's volumes: none finer than the base's uncertainty supports."""
+        u = self.base_uncertainty_m3
+        return 2 if u is None or u < 0.1 else 1 if u < 1 else 0
 
 
 class VolumeReport(_Model):
