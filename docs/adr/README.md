@@ -9,3 +9,4 @@ An accepted ADR is never edited: a change of mind is a new ADR that supersedes i
 | ADR | Title | Status | Date |
 |---|---|---|---|
 | [0001](0001-retire-the-built-in-viewer.md) | Retire the built-in viewer: argus-sightline is survey's UI | accepted | 2026-12-09 |
+| [0002](0002-refuse-an-unlisted-host-on-every-request.md) | Refuse an unlisted Host on every request, and trust survey's own service names | proposed | 2027-01-01 |
