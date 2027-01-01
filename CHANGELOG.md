@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A stockpile volume on a plane base carries its uncertainty.** `base_uncertainty_m3` is the base's fit RMS times the
+  zone's area. Above 10 % of the net volume the job gets a low-confidence warning, and the report and CLI no longer
+  print decimals it doesn't support. The wire schema gains the optional field, so argus-sightline should regenerate
+  its types.
+- **`qa.json` says what its gap percentage divides by.** The wire schema and the docs state that
+  `gaps.percent_of_coverage` is over `density.covered_cells`, not `coverage_area_m2`. No figure changes.
+
 ### Fixed
 
 - **Two `change` runs on one job no longer delete each other's working rasters.** Each run now has its own scratch
