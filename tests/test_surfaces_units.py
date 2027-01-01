@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from argus_survey import change as change_mod
+from argus_survey import contours as contours_mod
 from argus_survey import report as report_mod
 from argus_survey import surfaces as surfaces_mod
 from argus_survey import volume as volume_mod
@@ -226,3 +227,35 @@ def test_two_changes_on_one_job_do_not_share_scratch(make, monkeypatch: pytest.M
         change_mod.change(later, earlier, surface="dtm")
     assert len(set(scratch)) == 2
     assert not [p for p in later.dir.iterdir() if p.name.startswith(".change-work")]  # both cleaned up
+
+
+@pytest.mark.parametrize("fails_at", ["gdal_contour", "GeoJSON"])
+def test_a_failed_contours_re_run_leaves_no_record_of_the_files_it_replaced(  # type: ignore[no-untyped-def]
+    make, monkeypatch: pytest.MonkeyPatch, fails_at: str
+) -> None:
+    job = make("a")
+    surfaces(job, res=0.5, dsm=False, chm=False)
+    broken = False
+
+    def tool(argv, **_kw):  # type: ignore[no-untyped-def]
+        if broken and fails_at in argv:
+            raise SurveyError("disk full")
+        Path(argv[3] if argv[0] == "ogr2ogr" else argv[-1]).write_text(" ".join(argv))
+
+    monkeypatch.setattr(contours_mod, "run", tool)
+    summary = {"layers": [{"features": [{"properties": {"n": 3, "lo": 1.0, "hi": 2.0}}]}]}
+    monkeypatch.setattr(contours_mod, "run_json", lambda *_a, **_kw: summary)
+    contours_mod.contours(job, interval=0.5)
+    assert {"contours", "contours_geojson"} <= set(job.sidecar.products)
+
+    broken = True
+    with pytest.raises(SurveyError, match="disk full"):
+        contours_mod.contours(job, interval=1.0)
+    saved = JobStore(job.dir.parent).open("a").sidecar  # what the API and the report read
+    assert not {"contours", "contours_geojson"} & set(saved.products)
+    assert saved.contours is None
+    assert "dtm" in saved.products  # the source is untouched
+
+    broken = False
+    contours_mod.contours(job, interval=1.0)
+    assert job.sidecar.contours is not None and job.sidecar.contours.interval == 1.0

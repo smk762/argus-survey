@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - **Two `change` runs on one job no longer delete each other's working rasters.** Each run now has its own scratch
   directory; they shared `.change-work`, which every run wiped as it started and ended.
+- **A failed `contours` re-run no longer leaves `job.json` naming contours that are gone.** The previous run's
+  products and `sidecar.contours` are dropped before its files are deleted, as `surfaces` does.
 - **API 404s no longer name the host's jobs directory.** `GET /jobs/<unknown>` (and other `HTTPException` details
   built from a `SurveyError`) now go through the same redactor as `GET /jobs/{id}` and SSE frames (`#142`).
 - **Compose passes `ARGUS_SURVEY_WORKERS` into the container**, and `SURVEY_VERSION` into the image build as
