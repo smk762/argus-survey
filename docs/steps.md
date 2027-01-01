@@ -43,6 +43,10 @@ Point count, density, class and return histograms, outliers, coverage boundary a
 **Writes** `qa.json`, `density.tif`, `coverage.tif`, `boundary.geojson` (hexbin coverage, edge sized from the
 density) and `gaps.geojson`. Outliers are counted per tile at 3σ, and only counted: `ground` flags them.
 
+`qa.json` holds two measures of coverage. `coverage_area_m2` is the boundary polygon's area. `density.covered_cells`
+counts the density cells whose centre is inside that boundary, and is what `gaps.percent_of_coverage` divides by, so
+working the percentage out from the area gives a slightly different figure.
+
 ## ground
 
 Classifies ground on buffered tiles. Every point is kept, reclassified.

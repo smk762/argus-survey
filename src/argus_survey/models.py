@@ -365,7 +365,10 @@ class DensityStats(_Model):
     p5: float
     p50: float
     p95: float
-    covered_cells: int
+    covered_cells: int = Field(
+        description="Density cells whose centre is inside the coverage boundary, empty ones included: what "
+        "gaps.percent_of_coverage divides by. Times res² it is close to, not equal to, coverage_area_m2."
+    )
 
 
 class GapStats(_Model):
@@ -373,7 +376,10 @@ class GapStats(_Model):
     threshold_rule: str
     cells: int
     area_m2: float
-    percent_of_coverage: float
+    percent_of_coverage: float = Field(
+        description="100 × cells / density.covered_cells: whole cells over whole cells. Not area_m2 / coverage_area_m2: "
+        "that divides by the boundary polygon's own area, which differs along its edge."
+    )
 
 
 class OutlierStats(_Model):
@@ -386,7 +392,10 @@ class OutlierStats(_Model):
 class QaReport(_Model):
     points: int
     bounds: Bounds3D
-    coverage_area_m2: float
+    coverage_area_m2: float = Field(
+        description="Area of the coverage boundary polygon (boundary.geojson). Cell statistics use "
+        "density.covered_cells instead, the density cells whose centre is inside it."
+    )
     coverage_hex_edge: float
     source_type: SourceType
     density: DensityStats
