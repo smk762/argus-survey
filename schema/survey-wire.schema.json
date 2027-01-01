@@ -3500,6 +3500,20 @@
           "default": null,
           "title": "Base Fit Rms M"
         },
+        "base_uncertainty_m3": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Plane bases: base_fit_rms_m times the zone's area with values, the change in volume if the whole base is off by its fit RMS. Conservative, and for the base alone. Null: not estimated (other bases).",
+          "title": "Base Uncertainty M3"
+        },
         "below_m3": {
           "minimum": 0,
           "title": "Below M3",

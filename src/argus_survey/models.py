@@ -475,6 +475,20 @@ class ZoneVolume(_Model):
     ground_net_m3: float | None = None
     base_fit_rms_m: float | None = None  # plane bases: RMS of boundary heights about the fitted plane
     boundary_samples: int | None = None
+    # plane bases: base_fit_rms_m × the area with values, i.e. how far the volumes move if the whole base is off by
+    # its fit RMS. A conservative figure for the base alone, not a confidence interval; None: not estimated.
+    base_uncertainty_m3: float | None = Field(
+        default=None,
+        ge=0,
+        description="Plane bases: base_fit_rms_m times the zone's area with values, the change in volume if the whole "
+        "base is off by its fit RMS. Conservative, and for the base alone. Null: not estimated (other bases).",
+    )
+
+    @property
+    def volume_decimals(self) -> int:
+        """Decimals worth showing for this zone's volumes: none finer than the base's uncertainty supports."""
+        u = self.base_uncertainty_m3
+        return 2 if u is None or u < 0.1 else 1 if u < 1 else 0
 
 
 class VolumeReport(_Model):
