@@ -39,6 +39,7 @@ Module docstrings say what each file does. What they don't:
 - **`models.py` is the wire contract.** `JobSidecar` (`job.json`) is the API contract and `SURVEY_VERSION` its schema version. A wire change means: `argus-survey schema`, commit, then `npm run wire:local ../argus-survey` (or `wire:pull` after a tag) in [argus-sightline](../argus-sightline), which generates its TypeScript types from the schema.
 - **`synthetic.py`** is both the test fixtures and the demo data (`synth DIR --kit` → `kit-truth.json`).
 - **`docs/`** is published: argus-sightline imports `README.md` and `docs/*.md` at `dev` HEAD and deep-links to headings (`src/lib/surveyDocs.ts`). Rename a heading only with a Sightline change. `docs/cli.md` is generated (`make docs`).
+- **`docs/adr/`** records why things are the way they are. Read the matching ADR before reversing something; reversing an accepted one takes a new ADR that supersedes it, in the same PR.
 - **`tests/data/`** holds captured *text* tool output for the pure-Python parser tests.
 
 `make help` lists the targets. The dev host has no PDAL/GDAL, so `make test` skips the tool tests and `make test-docker` is the real gate. Don't `docker run` the image as root against the checkout (root-owned `__pycache__`); compose runs as `${UID}:${GID}`.
