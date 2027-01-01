@@ -1093,6 +1093,7 @@
       "additionalProperties": false,
       "properties": {
         "covered_cells": {
+          "description": "Density cells whose centre is inside the coverage boundary, empty ones included: what gaps.percent_of_coverage divides by. Times res\u00b2 it is close to, not equal to, coverage_area_m2.",
           "title": "Covered Cells",
           "type": "integer"
         },
@@ -1477,6 +1478,7 @@
           "type": "integer"
         },
         "percent_of_coverage": {
+          "description": "100 \u00d7 cells / density.covered_cells: whole cells over whole cells. Not area_m2 / coverage_area_m2: that divides by the boundary polygon's own area, which differs along its edge.",
           "title": "Percent Of Coverage",
           "type": "number"
         },
@@ -2449,6 +2451,7 @@
           "type": "array"
         },
         "coverage_area_m2": {
+          "description": "Area of the coverage boundary polygon (boundary.geojson). Cell statistics use density.covered_cells instead, the density cells whose centre is inside it.",
           "title": "Coverage Area M2",
           "type": "number"
         },
@@ -3499,6 +3502,20 @@
           ],
           "default": null,
           "title": "Base Fit Rms M"
+        },
+        "base_uncertainty_m3": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Plane bases: base_fit_rms_m times the zone's area with values, the change in volume if the whole base is off by its fit RMS. Conservative, and for the base alone. Null: not estimated (other bases).",
+          "title": "Base Uncertainty M3"
         },
         "below_m3": {
           "minimum": 0,
