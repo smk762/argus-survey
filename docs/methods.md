@@ -60,6 +60,12 @@ reads low (about 10 % on the demo kit's cone).
 The plane fit and the lowest boundary height use boundary samples that land on data. More than 10 % of
 them falling in voids adds a warning; fewer than 3 is refused.
 
+**Uncertainty of a plane base.** Each `plane` zone also carries `base_uncertainty_m3`: the fit RMS times the zone's
+area (voids left out), which is how far the volume moves if the whole base is off by its RMS. It is a conservative
+figure for the base alone, not a confidence interval: it leaves out the top surface's own error. Above 10 % of the net
+volume the job gets a low-confidence warning. The report and the CLI drop decimals the figure doesn't support;
+`volume.json` keeps them. The other bases have no fit, so theirs is `null`: not estimated, which doesn't mean exact.
+
 Volumes are in grid units. When ingest could compute the combined scale factor, each zone also gives
 ground-scaled area and volumes (grid ÷ combined²). `cutfill` uses the same engine with a design surface as the
 base (*fill* = design above the existing surface), and `change` uses it with an earlier epoch.

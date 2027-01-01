@@ -30,6 +30,8 @@ def test_volume_zone_names_print_literally(console: Console) -> None:
         ground_net_m3=2.0,
         base="plane [bold]",
         base_fit_rms_m=None,
+        base_uncertainty_m3=None,
+        volume_decimals=2,
     )
     r = VolumeReport.model_construct(
         kind="stockpile", surface="dsm", res=0.5, zones=[z], combined_scale_factor=1.0, sign_convention="x [/] y"

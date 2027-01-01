@@ -490,16 +490,19 @@ def _print_volumes(r: VolumeReport) -> None:
         table.add_row(
             Text(z.name),
             f"{z.area_m2:,.2f}",
-            f"{z.above_m3:,.2f}",
-            f"{z.below_m3:,.2f}",
-            f"{z.net_m3:,.2f}",
+            f"{z.above_m3:,.{z.volume_decimals}f}",
+            f"{z.below_m3:,.{z.volume_decimals}f}",
+            f"{z.net_m3:,.{z.volume_decimals}f}",
             f"{z.void_percent:.2f}",
         )
     console.print(table)
     if r.combined_scale_factor is not None:
         console.print(
             f"at ground (grid ÷ {r.combined_scale_factor:.8f}²): "
-            + "; ".join(f"{z.name} area {z.ground_area_m2:,.2f} m², net {z.ground_net_m3:,.2f} m³" for z in r.zones),
+            + "; ".join(
+                f"{z.name} area {z.ground_area_m2:,.2f} m², net {z.ground_net_m3:,.{z.volume_decimals}f} m³"
+                for z in r.zones
+            ),
             style="dim",
             markup=False,
         )
@@ -507,7 +510,9 @@ def _print_volumes(r: VolumeReport) -> None:
     console.print(r.sign_convention, style="dim", markup=False)
     for z in r.zones:
         console.print(
-            f"{z.name}: base {z.base}" + (f" (fit RMS {z.base_fit_rms_m} m)" if z.base_fit_rms_m is not None else ""),
+            f"{z.name}: base {z.base}"
+            + (f" (fit RMS {z.base_fit_rms_m} m)" if z.base_fit_rms_m is not None else "")
+            + (f", ±{z.base_uncertainty_m3:,.1f} m³ from the base" if z.base_uncertainty_m3 is not None else ""),
             style="dim",
             markup=False,
         )

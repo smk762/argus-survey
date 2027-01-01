@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -21,8 +22,6 @@ def test_committed_schema_is_current() -> None:
 
 def test_schema_names_every_wire_model() -> None:
     pytest.importorskip("argus_cortex")
-    import json
-
     defs = json.loads(models.wire_schema_text())["$defs"]
     for model in models.WIRE_MODELS:
         assert model.__name__ in defs
@@ -47,8 +46,6 @@ def test_event_payloads_round_trip() -> None:
 def test_zone_areas_and_volumes_are_never_negative_on_the_wire() -> None:
     """`ZoneVolume` says so in words; the model and the schema clients validate with must hold it too."""
     pytest.importorskip("argus_cortex")
-    import json
-
     zone = {"name": "a", "area_m2": 4.0, "above_m3": 0.0, "below_m3": 3.0, "net_m3": -3.0}
     zone |= {"area_above_m2": 0.0, "area_below_m2": 4.0, "void_percent": 0.0, "base": "plane"}
     ground = {"ground_area_m2": 4.0, "ground_above_m3": 0.0, "ground_below_m3": 3.0, "ground_net_m3": -3.0}
@@ -62,3 +59,12 @@ def test_zone_areas_and_volumes_are_never_negative_on_the_wire() -> None:
         kinds = props[name].get("anyOf", [props[name]])
         assert next(k for k in kinds if k["type"] == "number")["minimum"] == 0, name
     assert "minimum" not in props["net_m3"]
+
+
+def test_the_gap_percentage_names_its_denominator() -> None:
+    """Two coverage measures are in qa.json; a client reading the schema must see which one the percentage uses."""
+    defs = json.loads(SCHEMA.read_text(encoding="utf-8"))["$defs"]
+    percent = defs["GapStats"]["properties"]["percent_of_coverage"]["description"]
+    assert "density.covered_cells" in percent and "Not area_m2 / coverage_area_m2" in percent
+    assert "density.covered_cells" in defs["QaReport"]["properties"]["coverage_area_m2"]["description"]
+    assert "coverage_area_m2" in defs["DensityStats"]["properties"]["covered_cells"]["description"]

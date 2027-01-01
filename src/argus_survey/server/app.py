@@ -42,7 +42,7 @@ except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-survey[server]") from exc
 
 from argus_cortex.fs import write_atomic
-from argus_cortex.server import WriteGuard
+from argus_cortex.server import HostGuard, WriteGuard
 from argus_cortex.service import install_health
 from pydantic import BaseModel
 
@@ -151,6 +151,11 @@ def _refuse(allow_process: bool):  # noqa: ANN202 - argus_cortex Refuse
     return refuse
 
 
+# The names the suite's own containers reach survey by: its ``argus.peer`` name and its compose service name. No public
+# DNS record can hold a single-label name, so a rebound page can't carry one.
+OWN_HOSTS = ("survey", "argus-survey")
+
+
 def create_app(
     *,
     cors: bool = False,
@@ -158,8 +163,13 @@ def create_app(
     data_dir: str | Path | None = None,
     jobs_dir: str | Path | None = None,
     allow_process: bool | None = None,
+    trusted_hosts: list[str] | None = None,
 ) -> FastAPI:
-    """Build the app. Omitted arguments fall back to the ``ARGUS_SURVEY_*`` environment."""
+    """Build the app. Omitted arguments fall back to the ``ARGUS_SURVEY_*`` environment.
+
+    Every request, reads included, is a 403 ``untrusted Host`` unless its ``Host`` is an IP literal, ``localhost``,
+    ``survey``, ``argus-survey`` or in *trusted_hosts* (DNS rebinding, ADR 0002).
+    """
     allow = config.process_allowed(allow_process)
     data_root = config.data_dir(data_dir)
     store = JobStore(config.jobs_dir(jobs_dir))
@@ -180,6 +190,8 @@ def create_app(
     )
     if not allow:
         app.add_middleware(WriteGuard, refuse=_refuse(allow))
+    # Reads too: a page on a DNS name rebound to this machine could otherwise read every job and product.
+    app.add_middleware(HostGuard, trusted_hosts=(*config.trusted_hosts(trusted_hosts), *OWN_HOSTS))
     if cors:
         from fastapi.middleware.cors import CORSMiddleware
 
