@@ -26,10 +26,14 @@ it is asked for and keep it under `<job>/.web/`. That happens whatever `ARGUS_SU
 - **It costs CPU:** building a view runs GDAL on the server, but only one build runs per view: requests that arrive
   while it runs wait for it and get its result. A build writes to a scratch file and renames it into `.web/` when it is
   complete, so a request never gets half a view.
-- **Old views are not removed:** a rebuilt product gets a new view beside the previous one. `.web/` is safe to delete.
+- **It uses disk, with no cap:** anyone who can reach the port can make the jobs volume grow, by asking for every view
+  of every job. Nothing limits the total or evicts a view, and a rebuilt product gets a new view beside the previous
+  one. `.web/` is safe to delete.
+- **There is no switch for it.** `ARGUS_SURVEY_ALLOW_PROCESS` doesn't turn it off; `web_view_cache` in `/health` only
+  reports it. To stop it, keep clients from the port or mount the jobs directory read-only.
 
 **The API has no authentication**, and `read_only` doesn't make a port safe to expose. With processing off, anyone who
-can reach it can still read every job and product, list the input names, and make the server build map views as above.
+can reach it can still read every job and product, list the input names, and make the server spend CPU and disk on map views as above.
 Keep the listener on loopback or a network you trust, or behind an authenticating proxy, in either mode.
 
 `ARGUS_SURVEY_ALLOW_PROCESS` is the only gate on the process routes: with it on,
@@ -59,6 +63,11 @@ address, `localhost`, `survey`, `argus-survey` or a name in `ARGUS_SURVEY_TRUSTE
 Otherwise a web page could point its own domain name at the API (DNS rebinding) and read your jobs
 ([ADR 0002](adr/0002-refuse-an-unlisted-host-on-every-request.md)). List every other name in use: a machine name, a
 reverse proxy's public name, `host.docker.internal`, a generated container name.
+
+**This check stops DNS rebinding and nothing else.** The list of names is what does it: a rebound page sends its own
+domain name as `Host`. An IP address, public or private, is accepted without being compared to anything, because a page
+loaded from an address is already on that address. So the check doesn't limit who can connect: anyone who can reach the
+port can send an accepted `Host`.
 
 With processing on, a `POST` whose `Origin` is another site's is a `403` as well, so a page you visit can't start a step.
 Allowed are a request with no `Origin` (curl, a script), one from the API's own address, and an origin listed in
