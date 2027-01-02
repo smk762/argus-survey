@@ -2,8 +2,8 @@
 
 Routes::
 
-    GET  /health                         argus-cortex's ServiceHealth: {status, service, version, read_only, tools}
-                                         plus service_version, started_at, wire, capabilities, checks, build, peer
+    GET  /health                         argus-cortex's ServiceHealth: {status, service, version, read_only, capabilities,
+                                         tools} plus service_version, started_at, wire, checks, build, peer
     GET  /doctor                         the toolchain report
     GET  /inputs                         point clouds, vectors, rasters and CSVs under ARGUS_SURVEY_DATA_DIR (names only)
     GET  /jobs                           {jobs: [JobDigest]}
@@ -59,6 +59,7 @@ from argus_survey.models import (
     ErrorEvent,
     ExportBody,
     GroundBody,
+    HealthCapabilities,
     HealthInfo,
     IngestBody,
     ProfileBody,
@@ -263,24 +264,25 @@ def create_app(
             data_path(name, "base surface")
 
     # ── reads ──
-    # The suite's one health shape (argus_cortex.service.ServiceHealth). HealthInfo's five fields keep their names
-    # and values: status, service, version and read_only are the contract's own, and `tools` rides along as an
-    # extra. No dependency check is registered, so `status` stays "ok" (HealthInfo's only value) and the route
+    # read_only is about the steps alone: a GET for a map view caches it under <job>/.web/ either way
+    capabilities = HealthCapabilities(process=allow, web_view_cache=True)
+
+    # The suite's one health shape (argus_cortex.service.ServiceHealth). HealthInfo's fields keep their names and
+    # values: status, service, version, read_only and capabilities are the contract's own, and `tools` rides along as
+    # an extra. No dependency check is registered, so `status` stays "ok" (HealthInfo's only value) and the route
     # answers 200 as before; a missing tool still shows as a null version in `tools`, and in full at /doctor.
     async def health_extra() -> dict[str, Any]:
         # versions() shells out on its first call (cached after): keep that off the event loop.
         tools = await asyncio.to_thread(versions)
-        return HealthInfo(version=__version__, read_only=not allow, tools=tools).model_dump(
-            mode="json", include={"tools"}
-        )
+        info = HealthInfo(version=__version__, read_only=not allow, capabilities=capabilities, tools=tools)
+        return info.model_dump(mode="json", include={"tools"})
 
     install_health(
         app,
         service="argus-survey",
         version=__version__,
         wire={"survey_version": str(SURVEY_VERSION)},
-        # read_only is about the steps alone: a GET for a map view caches it under <job>/.web/ either way
-        capabilities={"process": allow, "web_view_cache": True},
+        capabilities=capabilities.model_dump(),
         read_only=not allow,
         extra=health_extra,
     )

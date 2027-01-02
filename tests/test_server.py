@@ -114,8 +114,11 @@ def test_health_matches_its_model(roots) -> None:  # type: ignore[no-untyped-def
     from argus_survey.models import HealthInfo
 
     body = client(roots, False).get("/health").json()
-    # The fields clients were given (argus-sightline's generated HealthInfo) are all still there, unchanged.
-    info = HealthInfo.model_validate({name: body[name] for name in HealthInfo.model_fields})
+    # The whole body, as a client checks it against the published schema: every field clients were given
+    # (argus-sightline's generated HealthInfo) is there, and the suite's own ones are allowed.
+    info = HealthInfo.model_validate(body)
+    assert HealthInfo.model_fields.keys() <= body.keys()
+    assert info.capabilities.model_dump() == {"process": False, "web_view_cache": True}
     assert info.service == "argus-survey" and info.status == "ok" and info.read_only is True
     assert info.version == __version__
     assert set(body["tools"]) == {"pdal", "gdal", "proj"}

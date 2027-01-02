@@ -49,6 +49,7 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | Private IPs, home or server paths, or non-noreply emails in `README.md` or `docs/` | CI `docs-check` (argus-ci `docs-check.yml`, hygiene job) |
 | A stale `docs/cli.md`, or a lost heading that argus-sightline links to | `test_docs::test_cli_reference_is_current`, `::test_linked_headings_exist`; CI `docs-check` |
 | A stale `schema/survey-wire.schema.json` | `test_wire::test_committed_schema_is_current` |
+| A `GET /health` body that `HealthInfo` in the wire schema refuses | `test_server::test_health_matches_its_model` |
 | A tracked file left out of the Docker build context, or an image that doesn't report its tag | `test_dockerignore::test_build_context_keeps_every_tracked_file`, `::test_git_reads_dockerignore_the_same_way`, `::test_matcher_follows_docker_rules`; `release.yml` "The built image reports the tag at /health" |
 | An image whose runtime stage runs as root (no non-root last `USER`) | `test_rules::test_the_image_does_not_run_as_root`, `::test_the_user_guard_reads_stages` |
 | A file the image build downloads (micromamba, datum grids) used before its pinned hash is checked | `test_dockerfile_pins::test_micromamba_is_checked_before_it_is_unpacked`, `::test_the_lock_script_uses_the_same_pinned_micromamba`; the grids by `sha256sum -c env/proj-grids.sha256` |

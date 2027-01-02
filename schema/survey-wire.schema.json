@@ -1683,10 +1683,33 @@
       "title": "GroundReport",
       "type": "object"
     },
-    "HealthInfo": {
+    "HealthCapabilities": {
       "additionalProperties": false,
-      "description": "``GET /health``. ``read_only`` is true unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it.\n\nIt means no processing steps, not that nothing is written: a ``GET`` for a map view still builds it and caches it\nunder ``<job>/.web/``. The body's ``capabilities`` name the two apart: ``process`` and ``web_view_cache``.",
+      "description": "What this server does, by name: ``process`` runs steps (``POST``), ``web_view_cache`` lets a ``GET`` for a map view\nbuild it and cache it under ``<job>/.web/`` (always true).",
       "properties": {
+        "process": {
+          "title": "Process",
+          "type": "boolean"
+        },
+        "web_view_cache": {
+          "title": "Web View Cache",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "process",
+        "web_view_cache"
+      ],
+      "title": "HealthCapabilities",
+      "type": "object"
+    },
+    "HealthInfo": {
+      "additionalProperties": true,
+      "description": "``GET /health``. ``read_only`` is true unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it.\n\nIt means no processing steps, not that nothing is written: ``capabilities`` names the two apart. These are survey's\nown fields. The body is the Argus suite's ``ServiceHealth``, which adds others, so unknown ones are allowed here.",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/HealthCapabilities"
+        },
         "read_only": {
           "title": "Read Only",
           "type": "boolean"
@@ -1714,6 +1737,7 @@
       "required": [
         "version",
         "read_only",
+        "capabilities",
         "tools"
       ],
       "title": "HealthInfo",
