@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from argus_survey import synthetic
+from argus_survey import rasters, synthetic
 from argus_survey.accuracy import accuracy
 from argus_survey.change import change
 from argus_survey.ground import ground
@@ -103,6 +103,36 @@ def test_change_matches_injected_growth(epochs, tmp_path) -> None:  # type: igno
     assert site.gain_m3 > r.gain_m3 and site.area.startswith("whole")
     assert r.against_sidecar_sha256 and r.this_sidecar_sha256 and r.lod_rule == "--lod 0.1"
     assert j2.product_path("dod_lod").is_file()
+
+
+def test_change_rasters_cover_only_the_polygon(epochs, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """The DoD rasters cover the area the report's figures do; they used to hold the whole overlap."""
+    s1, _, j1, j2 = epochs
+    pad = pile_polygon(s1, tmp_path / "pad.geojson", margin=3.1)  # its edges cross cells
+    ring = json.loads(pad.read_text())["features"][0]["geometry"]["coordinates"][0]
+    (x0, y0), (x1, y1) = ring[0], ring[2]
+
+    def valid(kind: str) -> dict[tuple[float, float], float]:
+        path = j2.product_path(kind)
+        grid = rasters.grid_of(path)
+        values, nodata = rasters.read_values(path)
+        top = grid.origin_y + grid.height * grid.res
+        return {
+            (grid.origin_x + (i % grid.width + 0.5) * grid.res, top - (i // grid.width + 0.5) * grid.res): v
+            for i, v in enumerate(values)
+            if not rasters.is_nodata(v, nodata)
+        }
+
+    change(j2, j1, surface="dsm", lod=0.10)
+    whole = {kind: valid(kind) for kind in ("dod_dsm", "dod_dsm_lod")}
+    assert "within" not in j2.sidecar.products["dod_dsm"].description
+    r = change(j2, j1, surface="dsm", lod=0.10, polygon=pad)
+    half = r.res / 2
+    for kind, before in whole.items():
+        touched = {c: v for c, v in before.items() if x0 - half < c[0] < x1 + half and y0 - half < c[1] < y1 + half}
+        assert 0 < len(touched) < len(before)
+        assert valid(kind) == touched, kind  # every cell touched keeps its value, every other is nodata
+        assert j2.sidecar.products[kind].description.endswith("within pad.geojson")
 
 
 def test_change_keeps_each_surface(epochs) -> None:  # type: ignore[no-untyped-def]

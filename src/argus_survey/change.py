@@ -2,7 +2,9 @@
 
 Both jobs must share CRS (horizontal *and* vertical) and a grid lattice — which the snapped
 grids of §6.4 make the normal case for two surveys processed at the same resolution — so the
-difference is cell for cell, never resampled. Only the overlap of the two grids is compared.
+difference is cell for cell, never resampled. Only the overlap of the two grids is compared, or the
+part of it inside ``--polygon``: the DoD rasters are nodata in every cell the polygon doesn't touch.
+A cell on its edge keeps its whole difference there, and counts in the volumes by the fraction inside.
 
 Cells with |Δ| below the LoD are "no detectable change" (0 in ``dod_<surface>_lod.tif``). The LoD is
 either given (``--lod``, default 0.10 m) or derived from both epochs' accuracy statements:
@@ -33,7 +35,7 @@ from argus_survey.jobs import Job
 from argus_survey.models import SIDECAR_NAME, ChangeReport, GridSpec, SurveyError
 from argus_survey.qa import raster_srs
 from argus_survey.surfaces import surface_grid
-from argus_survey.tools import run
+from argus_survey.tools import CommandSink, run
 from argus_survey.vectors import read_polygons, write_zones
 from argus_survey.volume import difference_volumes
 
@@ -58,6 +60,18 @@ def _nva_rmse(job: Job) -> float | None:
         return None
     nva = next((g for g in acc.groups if g.group == "NVA"), None)
     return nva.rmse_m if nva else None
+
+
+def _zone_mask(zones: Path, grid: GridSpec, out: Path, srs: str, *, sink: CommandSink | None) -> Path:
+    """1 in every cell of *grid* a polygon of *zones* touches, nodata elsewhere.
+
+    Those are the cells the volumes count, in full or in part. Test it with ``isnodata()``: ``gdal raster calc``
+    turns a nodata input into NaN, so ``== 0`` is never true.
+    """
+    argv = ["gdal_rasterize", "-q", "-at", "-burn", "1", "-a_nodata", "0", "-ot", "Byte", *grid_mod.gdal_te_tr(grid)]
+    run([*argv, "-co", "COMPRESS=DEFLATE", str(zones), str(out)], step=STEP, sink=sink)
+    rasters.set_crs(out, srs, sink=sink, step=STEP)
+    return out
 
 
 def change(
@@ -146,14 +160,17 @@ def change(
             zfile = write_zones(zone, work / "zone.gpkg", srs, sink=sink, step=STEP)
             v = difference_volumes(up, lo, zfile, win, work, lod=lod_m, sink=sink, step=STEP)["compared area"]
 
-            void = "isnodata(A) || isnodata(B)"
+            void, epochs = "isnodata(A) || isnodata(B)", {"A": up, "B": lo}
+            if polygon is not None:  # the rasters cover the area the report's figures do
+                epochs["M"] = _zone_mask(zfile, win, work / "zone.tif", srs, sink=sink)
+                void += " || isnodata(M)"
             dod, dod_lod, report_name = f"dod_{surface}.tif", f"dod_{surface}_lod.tif", f"change_{surface}.json"
             dod_tmp, dod_lod_tmp = work / dod, work / dod_lod
-            rasters.calc(dod_tmp, f"{void} ? {rasters.NODATA!r} : A - B", {"A": up, "B": lo}, sink=sink, step=STEP)
+            rasters.calc(dod_tmp, f"{void} ? {rasters.NODATA!r} : A - B", epochs, sink=sink, step=STEP)
             rasters.calc(
                 dod_lod_tmp,
                 f"{void} ? {rasters.NODATA!r} : (abs(A - B) < {lod_m!r} ? 0 : A - B)",
-                {"A": up, "B": lo},
+                epochs,
                 sink=sink,
                 step=STEP,
             )
@@ -186,8 +203,9 @@ def change(
             os.replace(dod_lod_tmp, job.path(dod_lod))
             write_atomic(job.path(report_name), report.model_dump_json(indent=2))
             desc = f"{surface.upper()} change against {against.id}"
-            dod_desc = f"{surface.upper()} of difference (later − earlier)"
-            lod_desc = f"{surface.upper()} DoD with |Δ| < {lod_m:.3f} m set to 0 (no detectable change)"
+            within = f", within {polygon.name}" if polygon is not None else ""
+            dod_desc = f"{surface.upper()} of difference (later − earlier){within}"
+            lod_desc = f"{surface.upper()} DoD with |Δ| < {lod_m:.3f} m set to 0 (no detectable change){within}"
             outputs = (
                 ("change", f"change_{surface}", report_name, desc),
                 ("dod", f"dod_{surface}", dod, dod_desc),
