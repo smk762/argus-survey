@@ -53,9 +53,20 @@ def test_failed_vector_view_is_not_cached(tmp_path: Path, monkeypatch: pytest.Mo
     assert out.is_file() and [p.name for p in (job.dir / ".web").iterdir()] == [out.name]
 
 
-def _together(n: int, call) -> list:  # type: ignore[no-untyped-def,type-arg]
-    with ThreadPoolExecutor(n) as pool:
-        return [f.result(timeout=10) for f in [pool.submit(call) for _ in range(n)]]
+def _together(n: int, call, timeout: float = 10) -> list:  # type: ignore[no-untyped-def,type-arg]
+    pool = ThreadPoolExecutor(n)
+    futures = [pool.submit(call) for _ in range(n)]
+    try:
+        return [f.result(timeout=timeout) for f in futures]
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def test_together_timeout_does_not_wait_for_a_running_call() -> None:
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        _together(1, lambda: time.sleep(0.2), timeout=0.01)
+    assert time.monotonic() - started < 0.1
 
 
 @pytest.mark.parametrize("kind", ["contours_geojson", "hillshade"])

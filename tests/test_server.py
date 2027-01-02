@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,9 +26,9 @@ def roots(tmp_path: Path) -> tuple[Path, Path]:
     return data, jobs
 
 
-def client(roots: tuple[Path, Path], allow: bool) -> TestClient:
+def client(roots: tuple[Path, Path], allow: bool, **kwargs: Any) -> TestClient:
     data, jobs = roots
-    return TestClient(create_app(data_dir=data, jobs_dir=jobs, allow_process=allow))
+    return TestClient(create_app(data_dir=data, jobs_dir=jobs, allow_process=allow, **kwargs))
 
 
 def sse(text: str) -> list[tuple[str, dict]]:
@@ -615,6 +616,31 @@ def test_a_root_used_as_a_key_is_redacted_too(roots) -> None:  # type: ignore[no
     assert r.json()["products"]["thing"]["meta"]["sources"] == {"$SURVEY_DATA_DIR/site/a.laz": {"points": 1}}
 
 
+def test_a_non_mapping_step_result_is_refused_not_coerced(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """``dict()`` turns a list of pairs into a mapping, so a step's bad return would leave as a valid ``done`` result.
+
+    Only a real mapping has a wire form; anything else is an error the client can see, not its repr.
+    """
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+
+    JobStore(roots[1]).open("j1", create=True)
+    c = client(roots, True)
+
+    def posted(value: object) -> tuple[str, dict]:  # type: ignore[type-arg]
+        monkeypatch.setattr(qa_mod, "qa", lambda job, **_kw: value)  # type: ignore[no-untyped-def]
+        return sse(c.post("/jobs/j1/qa", json={}).text)[-1]
+
+    event, done = posted({"density": 1})
+    assert event == "done" and done["result"] == {"density": 1}
+
+    for bad in ([("a", 1), ("b", 2)], ["ab", "cd"], [], None, 1, "nope"):
+        event, body = posted(bad)
+        assert event == "error", bad
+        assert body["message"] == f"internal error: TypeError: step result has no wire form: {type(bad).__name__}"
+        assert "result" not in body
+
+
 def test_done_carries_a_wire_result_for_run_and_report(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     """`run` returns a Job and `report` a Path; neither may reach a client as a repr or a host path."""
     from argus_survey import pipeline
@@ -679,8 +705,30 @@ def test_a_rebound_host_reads_nothing(roots: tuple[Path, Path]) -> None:
 def test_a_rebound_host_starts_no_processing(roots: tuple[Path, Path]) -> None:
     refused = client(roots, allow=True).post("/jobs/x/ingest", json={}, headers={"Host": "evil.example"})
     assert (refused.status_code, refused.json()) == (403, {"detail": "untrusted Host"})
+    assert not (roots[1] / "x").exists()  # refused before the job is created
 
 
 def test_trusted_hosts_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ARGUS_SURVEY_TRUSTED_HOSTS", "survey.lan, ")
     assert config.trusted_hosts() == ["survey.lan"] and config.trusted_hosts([" a "]) == ["a"]
+
+
+def test_another_sites_page_starts_no_processing(roots: tuple[Path, Path]) -> None:
+    """A POST with no body needs no CORS preflight, so a page the operator visits could start a step on loopback."""
+    ui = "http://ui.example:3107"
+
+    def post(c: TestClient, **headers: str) -> int:
+        # 404 (unknown step) means the request got past the guards to the route.
+        return c.post("/jobs/j1/bogus", headers=headers).status_code
+
+    c = client(roots, True, cors=True, cors_origins=[ui])
+    assert post(c) == 404  # curl and the CLI send no Origin
+    assert post(c, Origin=ui) == 404
+    for host in ("127.0.0.1:8107", "localhost:8107", "survey:8107"):
+        assert post(c, Host=host, Origin=f"http://{host}") == 404, host
+    for origin in ("https://evil.example", "null", "http://127.0.0.1:9999"):
+        assert post(c, Host="127.0.0.1:8107", Origin=origin) == 403, origin
+
+    # A listed origin counts only with CORS on, and "*" opens reads, never writes.
+    assert post(client(roots, True, cors_origins=[ui]), Origin=ui) == 403
+    assert post(client(roots, True, cors=True, cors_origins=["*"]), Origin="https://evil.example") == 403
