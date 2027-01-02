@@ -92,8 +92,11 @@ All notable changes to this project are documented here. The format follows
   (`scripts/check-main-on-dev.sh`), and `build` waits for it, so a `main` commit that fails it gets no `dist`
   artifact.
 - **Settings are declared and named `ARGUS_SURVEY_*`** ([argus-cortex#409](https://github.com/smk762/argus-cortex/issues/409)).
-  Every survey variable is declared in `argus_survey.declared` and read through `Setting.get()`, so the suite file
-  works for all of them, and `.env.example` is generated from the declarations (CI checks it). `SURVEY_DATA_DIR`,
+  Every survey variable is declared in `argus_survey.declared` and read through `Setting.get()`: from the process's environment, else
+  from the suite file (`~/.config/argus/suite.env` or `/etc/argus/suite.env`) if the process can read one.
+  `.env.example` is generated from the declarations (CI checks it).
+  **Compose still mounts no suite file** in any service (see 0.4.0), so in its containers only the environment counts:
+  a host that keeps `ARGUS_SURVEY_*` values only in `suite.env` must put them in the `.env` beside `compose.yaml`. `SURVEY_DATA_DIR`,
   `SURVEY_JOBS_DIR`, `SURVEY_ALLOW_PROCESS`, `SURVEY_CORS_ORIGINS` and `SURVEY_WORKERS` are now `ARGUS_SURVEY_*`.
   **The old names still work** and log a deprecation once; compose falls back to them on the host too. The image sets
   its own directories as `ARGUS_SURVEY_DEFAULT_DATA_DIR` and `ARGUS_SURVEY_DEFAULT_JOBS_DIR`, so a value you give
@@ -186,7 +189,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - **argus-cortex 0.19 → 0.22**, pinned (`>=0.22.0,<0.23`; base dependency and the `server` extra).
-- **compose no longer mounts the suite settings file.** `survey` and `serve` drop the `/etc/argus` mount and `group_add: ["8120"]` added in 0.3.0. Survey reads its settings from its own environment only (no peer URL, GPU broker or store), and `suite.env` holds other services' credentials, which a container that runs steps without authentication shouldn't be able to read. Nothing changes for a host that sets survey's variables in `.env`. A host that put `SURVEY_*` values only in `suite.env` was never read, since survey doesn't call `settings.apply()`.
+- **compose no longer mounts the suite settings file.** `survey` and `serve` drop the `/etc/argus` mount and `group_add: ["8120"]` added in 0.3.0. Survey reads its settings from its own environment only (no peer URL, GPU broker or store), and `suite.env` holds other services' credentials, which a container that runs steps without authentication shouldn't be able to read. Nothing changes for a host that sets survey's variables in `.env`. A host that put `SURVEY_*` values only in `suite.env` was never read, since survey doesn't call `settings.apply()`: move them to `.env`. (From 0.5.0 a survey process outside these containers does read the suite file. Compose still doesn't mount it.)
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 - **argus-cortex 0.18 → 0.19**, pinned `>=0.19,<0.20` (base dependency and the `server` extra). The local
   `models.utcnow()` is gone: jobs, tools, the report and `JobSidecar`'s timestamps use argus-cortex's `utc_now()`,
