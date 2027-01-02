@@ -135,6 +135,7 @@ DEM of difference, this job (later) minus an earlier job, on the overlap of the 
 | `--polygon` | limit to polygon(s) |
 
 **Writes** `change_<surface>.json`, `dod_<surface>.tif` and `dod_<surface>_lod.tif` (|Δ| below the LoD set to 0).
+With `--polygon`, both rasters are nodata in every cell the polygon doesn't touch, so they cover the area the figures do.
 The product kinds `change`, `dod` and `dod_lod` point at the latest run. Gain, loss and net volumes, areas,
 and both sidecars' SHA256s are recorded. **Refuses** epochs in different CRSs or on unaligned grids, and jobs
 without a vertical datum.

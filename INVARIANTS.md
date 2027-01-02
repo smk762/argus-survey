@@ -34,6 +34,7 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | Tiles merged when their parts don't add up to the source's point count | `test_tiling_units::test_parts_that_miss_points_are_refused_before_the_merge`, `::test_cores_partition_the_padded_extent` |
 | A raster grid that misses its bounds or sits off the multiples of its resolution, so two epochs don't share cells | `test_properties::test_a_snapped_grid_holds_its_bounds_on_multiples_of_the_resolution`, `::test_two_epochs_snapped_at_one_resolution_share_cells`, `::test_snap_grids_or_refuses` |
 | Voids silently counted as zero volume | `test_volumes_analytic::test_voids_refused_unless_allowed` (`tools`) |
+| DoD rasters that cover more than the polygon the change report's figures cover | `test_m4_pointcloud::test_change_rasters_cover_only_the_polygon` (`tools`) |
 | An accuracy statement with a 95 % figure (ASPRS ed. 2 is RMSE only) | `test_report::test_report_covers_every_step_and_product` (`tools`) |
 | An accuracy statement that contradicts the RMSE it prints, or a blunder list that changes with the order or the units of the residuals | `test_properties::test_the_class_test_agrees_with_the_figure_in_the_statement`, `::test_a_class_met_stays_met_for_a_smaller_error_or_a_wider_class`, `::test_blunders_ignore_order_and_units` |
 | A profile whose axis bounds stop the SVG being drawn | `test_properties::test_ticks_are_ordered_and_few_for_any_bounds`, `::test_ticks_cover_a_drawable_range` |

@@ -57,6 +57,9 @@ All notable changes to this project are documented here. The format follows
 - **A DSM built on its own now excludes noise.** `surfaces --no-dtm --no-chm` read the unclassified cloud even when
   the job had a classified one, so class 7 points reached the DSM. It now uses the classified cloud whenever there is
   one, and warns when there is none.
+- **`change --polygon` limits the DoD rasters too.** `dod_<surface>.tif` and `dod_<surface>_lod.tif` covered the whole
+  overlap of the two epochs while the report's figures covered the polygon only. Cells the polygon doesn't touch are
+  now nodata in both, and the products' descriptions name the polygon file. The figures don't change.
 - **A partial `surfaces` re-run keeps the records of the surfaces it leaves.** Rebuilding only the CHM, say, erased the
   method, void % and statistics of the DTM and DSM still in the job, so the report dropped them. `job.json` now keeps
   them, and the report gives each surface's grid when they differ. `surfaces.grid` is still the last run's; each
