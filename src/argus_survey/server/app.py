@@ -144,15 +144,19 @@ class PathRedactor:
         return value
 
 
-def step_result(job: Job, result: Any) -> dict[str, Any]:
-    """What a step returned, as the ``done`` event's JSON ``result``: a step's report as it is, ``run``'s job as its
+def step_result(job: Job, step: str, result: Any) -> dict[str, Any]:
+    """What *step* returned, as the ``done`` event's JSON ``result``: a step's report as it is, ``run``'s job as its
     digest (the ``GET /jobs`` row), and a file (``report``) by its name in the job dir."""
     if isinstance(result, Job):
         result = digest(result.sidecar)
     if isinstance(result, BaseModel):
         return result.model_dump(mode="json")
     if isinstance(result, Path):
-        return {"path": result.relative_to(job.dir).as_posix()}
+        # both resolved: a link in the job dir may lead out of it, and the jobs root may itself be a link
+        path, root = result.resolve(), job.dir.resolve()
+        if not path.is_relative_to(root):
+            raise SurveyError(f"step {step!r} returned a file outside its job directory: {result.name!r}")
+        return {"path": path.relative_to(root).as_posix()}
     # dict() would also accept a list of pairs and send that out looking valid. Only a mapping has a wire form;
     # anything else must fail here, not go out as its repr.
     if isinstance(result, Mapping):
@@ -610,7 +614,7 @@ def create_app(
                 done = DoneEvent(
                     job=job_id,
                     step=step,
-                    result=step_result(j, result),
+                    result=step_result(j, step, result),
                     products=sorted(j.sidecar.products),
                     warnings=j.sidecar.warnings,
                 )

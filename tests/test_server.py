@@ -665,6 +665,31 @@ def test_done_carries_a_wire_result_for_run_and_report(roots, monkeypatch: pytes
     assert event == "done" and done["result"] == {"path": "report.html"}
 
 
+def test_a_step_result_outside_the_job_dir_is_refused_by_name(roots, tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A file a client can't fetch from the job is an error that names the step, whether the path or a link leads out."""
+    from argus_survey import report as report_mod
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(roots[1]).open("j1", create=True)
+    job.path("report.html").write_text("<p>ok</p>", encoding="utf-8")
+    (job.dir / "linked.laz").symlink_to(tmp_path / "secret.laz")
+    alias = tmp_path / "alias"
+    alias.symlink_to(job.dir, target_is_directory=True)
+    c = client(roots, True)
+
+    def posted(path: Path) -> tuple[str, dict]:  # type: ignore[type-arg]
+        monkeypatch.setattr(report_mod, "report", lambda _job: path)
+        return sse(c.post("/jobs/j1/report", json={}).text)[-1]
+
+    for bad in (tmp_path / "secret.laz", job.dir / ".." / ".." / "secret.laz", job.dir / "linked.laz"):
+        event, body = posted(bad)
+        assert event == "error", bad
+        assert body["message"] == f"step 'report' returned a file outside its job directory: {bad.name!r}"
+
+    event, done = posted(alias / "report.html")  # the same file by another route is still the job's
+    assert event == "done" and done["result"] == {"path": "report.html"}
+
+
 def test_health_tells_the_view_cache_from_processing(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     """`read_only` says no steps run; a map view is still built and cached, and health must say so."""
     from argus_survey import overlays
