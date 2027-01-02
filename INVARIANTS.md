@@ -28,7 +28,8 @@ marked `tools` run only in the image (`make test-docker`, CI `image-test`), and
 | Contours named by `job.json` that a failed re-run deleted or replaced | `test_surfaces_units::test_a_failed_contours_re_run_leaves_no_record_of_the_files_it_replaced` |
 | Two `change` runs on one job working in the same scratch directory | `test_surfaces_units::test_two_changes_on_one_job_do_not_share_scratch` |
 | A result of the previous dataset left in `job.json` by a `--force` re-ingest | `test_ingest_units::test_reset_keeps_no_result_of_the_previous_dataset` |
-| An ingest that deletes or overwrites its own input (the job's products, on `--force`) | `test_ingest_units::test_a_forced_ingest_refuses_the_jobs_own_products`, `::test_an_ingest_never_overwrites_an_input_named_like_its_copc` |
+| An ingest that deletes or overwrites its own input (the job's products, on `--force`) | `test_ingest_units::test_a_forced_ingest_refuses_the_jobs_own_products`, `::test_a_forced_ingest_refuses_an_input_named_like_an_output`, `::test_an_ingest_never_overwrites_an_input_named_like_its_copc` |
+| A `--force` ingest that deletes a file in the job dir that is neither a product nor named like one | `test_ingest_units::test_a_forced_ingest_keeps_the_users_files_in_the_job_dir` |
 | An input written to | `compose.yaml` mounts `/data/in` `read_only: true`; `test_server::test_run_over_sse_then_read_products` (`tools`: a full run leaves the input's bytes and mtime unchanged) |
 | Tiles merged when their parts don't add up to the source's point count | `test_tiling_units::test_parts_that_miss_points_are_refused_before_the_merge`, `::test_cores_partition_the_padded_extent` |
 | A raster grid that misses its bounds or sits off the multiples of its resolution, so two epochs don't share cells | `test_properties::test_a_snapped_grid_holds_its_bounds_on_multiples_of_the_resolution`, `::test_two_epochs_snapped_at_one_resolution_share_cells`, `::test_snap_grids_or_refuses` |

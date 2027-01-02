@@ -38,7 +38,6 @@ from argus_cortex.hashing import sha256_file
 from argus_survey import crs as crs_mod
 from argus_survey.jobs import Job
 from argus_survey.models import (
-    SIDECAR_NAME,
     Bounds3D,
     CloudSummary,
     CrsRecord,
@@ -517,6 +516,33 @@ def _pipeline(
 KEPT_BY_RESET = {"schema_version", "job_id", "created_at", "updated_at", "package_version", "tools", "commands"}
 
 
+# Every file name a step writes in the job dir (hidden scratch aside). The job dir may be the survey's own folder
+# (``--out``), so a reset deletes these and the recorded products, never whatever else is there.
+JOB_OUTPUT = re.compile(
+    r"""(?:
+      points\.copc\.laz | ground\.copc\.laz
+    | points\.(?:las|e57) | points_(?:las|e57)_notes\.txt
+    | qa\.json | density(?:_count)?\.tif | coverage(?:_[0-9][0-9a-z+-]*)?\.tif | gaps_mask\.tif
+    | (?:boundary|gaps)\.geojson
+    | (?:dtm|dsm|chm)(?:_filled|_voids|_voids_after_fill)?\.tif | hillshade\.tif
+    | contours\.(?:gpkg|geojson) | profile\.(?:csv|svg)
+    | dod_(?:dtm|dsm|chm)(?:_lod)?\.tif | change_(?:dtm|dsm|chm)\.json
+    | volume\.json | cutfill\.json | design_on_grid\.tif
+    | accuracy\.json | accuracy_residuals\.csv | report\.html
+    )(?:\.aux\.xml)?""",
+    re.VERBOSE,
+)
+
+
+def _leftovers(job: Job) -> list[Path]:
+    """Files in the job dir with a step's output name, recorded or not. A link counts (it is dropped, not followed)."""
+    return [
+        path
+        for path in sorted(job.dir.iterdir())
+        if JOB_OUTPUT.fullmatch(path.name) and (path.is_symlink() or path.is_file())
+    ]
+
+
 def _reset(job: Job) -> None:
     """Forget a previous ingest (and everything derived from it) before redoing it."""
     products = [job.path(p.path) for p in job.sidecar.products.values()]  # refuses a bad path before anything changes
@@ -530,19 +556,17 @@ def _reset(job: Job) -> None:
     for path in products:
         path.unlink(missing_ok=True)
     # A failed surfaces re-run can leave dtm.tif with no product record; those must go too.
-    for path in list(job.dir.iterdir()):
-        if path.name == SIDECAR_NAME or path.name.startswith("."):
-            continue
-        if path.is_dir() and not path.is_symlink():  # rmtree refuses a link; drop the link, never what it points at
-            shutil.rmtree(path)
-        else:
-            path.unlink(missing_ok=True)
+    for path in _leftovers(job):
+        path.unlink(missing_ok=True)
 
 
 def _refuse_own_output(job: Job, files: list[Path], *, force: bool) -> None:
-    """Refuse an input that this ingest would delete (a product, on ``--force``) or overwrite (the COPC)."""
+    """Refuse an input that this ingest would overwrite (the COPC) or, on ``--force``, delete (a product, or any file
+    with a step's output name)."""
     doomed = {COPC_NAME, *(p.path for p in job.sidecar.products.values() if force)}
     outputs = [path for name in sorted(doomed) if (path := job.path(name)).is_file()]
+    if force:
+        outputs += [path for path in _leftovers(job) if path.is_file()]
     for f in files:
         if f.exists() and any(f.samefile(out) for out in outputs):
             raise SurveyError(

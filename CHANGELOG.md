@@ -29,6 +29,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`ingest --force` no longer deletes your own files in the job dir.** With `--out` at the survey's folder it removed
+  every visible file and folder there, the input cloud included, before reading it. It now deletes only the recorded
+  products and files with a step's output name, and refuses an input that has such a name.
 - **The `done` event of `run` and `report` carries a usable `result`.** `run` sent a Python object's repr and `report` a
   path under the `$SURVEY_JOBS_DIR` placeholder. `run` now sends the job's `JobDigest`, and `report` sends
   `{"path": "report.html"}`, relative to the job directory.
