@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
   web page that pointed its own domain name at survey (DNS rebinding) could read your jobs and their products.
   **Migration:** if a browser, proxy, probe or another service reaches survey by any other name (a machine name,
   `host.docker.internal`, a generated container name), add that name to `ARGUS_SURVEY_TRUSTED_HOSTS`.
+- **With processing on, another site's page can't start a step.** A `POST` with no body needs no CORS preflight, so a
+  page open in the operator's browser could run steps on a loopback API. A `POST` whose `Origin` is neither the API's
+  own address nor listed in `ARGUS_SURVEY_CORS_ORIGINS` (with `--cors`) is now a `403`. `*` in that list doesn't allow
+  writes: list the UI's origin.
 
 ### Added
 

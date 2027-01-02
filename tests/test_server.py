@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,9 +26,9 @@ def roots(tmp_path: Path) -> tuple[Path, Path]:
     return data, jobs
 
 
-def client(roots: tuple[Path, Path], allow: bool) -> TestClient:
+def client(roots: tuple[Path, Path], allow: bool, **kwargs: Any) -> TestClient:
     data, jobs = roots
-    return TestClient(create_app(data_dir=data, jobs_dir=jobs, allow_process=allow))
+    return TestClient(create_app(data_dir=data, jobs_dir=jobs, allow_process=allow, **kwargs))
 
 
 def sse(text: str) -> list[tuple[str, dict]]:
@@ -709,3 +710,24 @@ def test_a_rebound_host_starts_no_processing(roots: tuple[Path, Path]) -> None:
 def test_trusted_hosts_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ARGUS_SURVEY_TRUSTED_HOSTS", "survey.lan, ")
     assert config.trusted_hosts() == ["survey.lan"] and config.trusted_hosts([" a "]) == ["a"]
+
+
+def test_another_sites_page_starts_no_processing(roots: tuple[Path, Path]) -> None:
+    """A POST with no body needs no CORS preflight, so a page the operator visits could start a step on loopback."""
+    ui = "http://ui.example:3107"
+
+    def post(c: TestClient, **headers: str) -> int:
+        # 404 (unknown step) means the request got past the guards to the route.
+        return c.post("/jobs/j1/bogus", headers=headers).status_code
+
+    c = client(roots, True, cors=True, cors_origins=[ui])
+    assert post(c) == 404  # curl and the CLI send no Origin
+    assert post(c, Origin=ui) == 404
+    for host in ("127.0.0.1:8107", "localhost:8107", "survey:8107"):
+        assert post(c, Host=host, Origin=f"http://{host}") == 404, host
+    for origin in ("https://evil.example", "null", "http://127.0.0.1:9999"):
+        assert post(c, Host="127.0.0.1:8107", Origin=origin) == 403, origin
+
+    # A listed origin counts only with CORS on, and "*" opens reads, never writes.
+    assert post(client(roots, True, cors_origins=[ui]), Origin=ui) == 403
+    assert post(client(roots, True, cors=True, cors_origins=["*"]), Origin="https://evil.example") == 403
