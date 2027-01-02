@@ -26,10 +26,14 @@ it is asked for and keep it under `<job>/.web/`. That happens whatever `ARGUS_SU
 - **It costs CPU:** building a view runs GDAL on the server, but only one build runs per view: requests that arrive
   while it runs wait for it and get its result. A build writes to a scratch file and renames it into `.web/` when it is
   complete, so a request never gets half a view.
-- **Old views are not removed:** a rebuilt product gets a new view beside the previous one. `.web/` is safe to delete.
+- **It uses disk, with no cap:** anyone who can reach the port can make the jobs volume grow, by asking for every view
+  of every job. Nothing limits the total or evicts a view, and a rebuilt product gets a new view beside the previous
+  one. `.web/` is safe to delete.
+- **There is no switch for it.** `ARGUS_SURVEY_ALLOW_PROCESS` doesn't turn it off; `web_view_cache` in `/health` only
+  reports it. To stop it, keep clients from the port or mount the jobs directory read-only.
 
 **The API has no authentication**, and `read_only` doesn't make a port safe to expose. With processing off, anyone who
-can reach it can still read every job and product, list the input names, and make the server build map views as above.
+can reach it can still read every job and product, list the input names, and make the server spend CPU and disk on map views as above.
 Keep the listener on loopback or a network you trust, or behind an authenticating proxy, in either mode.
 
 `ARGUS_SURVEY_ALLOW_PROCESS` is the only gate on the process routes: with it on,
