@@ -706,17 +706,28 @@ class EmptyBody(_Model):
 # ── API responses and Server-Sent Events ──────────────────────────────────────
 
 
+class HealthCapabilities(_Model):
+    """What this server does, by name: ``process`` runs steps (``POST``), ``web_view_cache`` lets a ``GET`` for a map view
+    build it and cache it under ``<job>/.web/`` (always true)."""
+
+    process: bool
+    web_view_cache: bool
+
+
 class HealthInfo(_Model):
     """``GET /health``. ``read_only`` is true unless ``ARGUS_SURVEY_ALLOW_PROCESS`` is set: clients disable writes on it.
 
-    It means no processing steps, not that nothing is written: a ``GET`` for a map view still builds it and caches it
-    under ``<job>/.web/``. The body's ``capabilities`` name the two apart: ``process`` and ``web_view_cache``.
+    It means no processing steps, not that nothing is written: ``capabilities`` names the two apart. These are survey's
+    own fields. The body is the Argus suite's ``ServiceHealth``, which adds others, so unknown ones are allowed here.
     """
+
+    model_config = ConfigDict(extra="allow")
 
     status: Literal["ok"] = "ok"
     service: Literal["argus-survey"] = "argus-survey"
     version: str
     read_only: bool
+    capabilities: HealthCapabilities
     tools: ToolVersions
 
 

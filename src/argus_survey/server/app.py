@@ -2,8 +2,8 @@
 
 Routes::
 
-    GET  /health                         argus-cortex's ServiceHealth: {status, service, version, read_only, tools}
-                                         plus service_version, started_at, wire, capabilities, checks, build, peer
+    GET  /health                         argus-cortex's ServiceHealth: {status, service, version, read_only, capabilities,
+                                         tools} plus service_version, started_at, wire, checks, build, peer
     GET  /doctor                         the toolchain report
     GET  /inputs                         point clouds, vectors, rasters and CSVs under ARGUS_SURVEY_DATA_DIR (names only)
     GET  /jobs                           {jobs: [JobDigest]}
@@ -59,6 +59,7 @@ from argus_survey.models import (
     ErrorEvent,
     ExportBody,
     GroundBody,
+    HealthCapabilities,
     HealthInfo,
     IngestBody,
     ProfileBody,
@@ -144,19 +145,26 @@ class PathRedactor:
         return value
 
 
-def step_result(job: Job, result: Any) -> dict[str, Any]:
-    """What a step returned, as the ``done`` event's JSON ``result``: a step's report as it is, ``run``'s job as its
+def step_result(job: Job, step: str, result: Any) -> dict[str, Any]:
+    """What *step* returned, as the ``done`` event's JSON ``result``: a step's report as it is, ``run``'s job as its
     digest (the ``GET /jobs`` row), and a file (``report``) by its name in the job dir."""
     if isinstance(result, Job):
         result = digest(result.sidecar)
     if isinstance(result, BaseModel):
         return result.model_dump(mode="json")
     if isinstance(result, Path):
-        return {"path": result.relative_to(job.dir).as_posix()}
+        # both resolved: a link in the job dir may lead out of it, and the jobs root may itself be a link
+        path, root = result.resolve(), job.dir.resolve()
+        if not path.is_relative_to(root):
+            raise SurveyError(f"step {step!r} returned a file outside its job directory: {result.name!r}")
+        return {"path": path.relative_to(root).as_posix()}
     # dict() would also accept a list of pairs and send that out looking valid. Only a mapping has a wire form;
     # anything else must fail here, not go out as its repr.
     if isinstance(result, Mapping):
-        return dict(result)
+        try:  # its values too: a Path or datetime in it would otherwise go out as whatever the encoder makes of it
+            return json.loads(json.dumps(dict(result), allow_nan=False))
+        except (TypeError, ValueError) as exc:
+            raise TypeError(f"step {step!r} result has no wire form: {exc}") from exc
     raise TypeError(f"step result has no wire form: {type(result).__name__}")
 
 
@@ -256,24 +264,25 @@ def create_app(
             data_path(name, "base surface")
 
     # ── reads ──
-    # The suite's one health shape (argus_cortex.service.ServiceHealth). HealthInfo's five fields keep their names
-    # and values: status, service, version and read_only are the contract's own, and `tools` rides along as an
-    # extra. No dependency check is registered, so `status` stays "ok" (HealthInfo's only value) and the route
+    # read_only is about the steps alone: a GET for a map view caches it under <job>/.web/ either way
+    capabilities = HealthCapabilities(process=allow, web_view_cache=True)
+
+    # The suite's one health shape (argus_cortex.service.ServiceHealth). HealthInfo's fields keep their names and
+    # values: status, service, version, read_only and capabilities are the contract's own, and `tools` rides along as
+    # an extra. No dependency check is registered, so `status` stays "ok" (HealthInfo's only value) and the route
     # answers 200 as before; a missing tool still shows as a null version in `tools`, and in full at /doctor.
     async def health_extra() -> dict[str, Any]:
         # versions() shells out on its first call (cached after): keep that off the event loop.
         tools = await asyncio.to_thread(versions)
-        return HealthInfo(version=__version__, read_only=not allow, tools=tools).model_dump(
-            mode="json", include={"tools"}
-        )
+        info = HealthInfo(version=__version__, read_only=not allow, capabilities=capabilities, tools=tools)
+        return info.model_dump(mode="json", include={"tools"})
 
     install_health(
         app,
         service="argus-survey",
         version=__version__,
         wire={"survey_version": str(SURVEY_VERSION)},
-        # read_only is about the steps alone: a GET for a map view caches it under <job>/.web/ either way
-        capabilities={"process": allow, "web_view_cache": True},
+        capabilities=capabilities.model_dump(),
         read_only=not allow,
         extra=health_extra,
     )
@@ -610,7 +619,7 @@ def create_app(
                 done = DoneEvent(
                     job=job_id,
                     step=step,
-                    result=step_result(j, result),
+                    result=step_result(j, step, result),
                     products=sorted(j.sidecar.products),
                     warnings=j.sidecar.warnings,
                 )

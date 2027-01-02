@@ -35,10 +35,17 @@ All notable changes to this project are documented here. The format follows
 - **The `done` event of `run` and `report` carries a usable `result`.** `run` sent a Python object's repr and `report` a
   path under the `$SURVEY_JOBS_DIR` placeholder. `run` now sends the job's `JobDigest`, and `report` sends
   `{"path": "report.html"}`, relative to the job directory.
+- **A step that returns a file outside its job directory ends in a clear `error` event.** It names the step and the
+  file, where it used to say `internal error: ValueError` with both paths. A symlink that leads out of the job directory
+  is refused too, and a job directory reached through a symlink works.
 - **Requests for a map view that isn't cached yet share one build.** Each used to start its own GDAL run, so a client
   could multiply the CPU cost by repeating the request, with processing off too.
 - **`GET /health` tells the map-view cache from processing.** `read_only` only ever meant "no steps", while a map-view
   request writes its cache either way. `capabilities` is now `{"process": …, "web_view_cache": true}` (it was empty).
+- **Wire:** `HealthInfo` in the schema accepts what `GET /health` sends. It described `capabilities` but had no such
+  property, and refused it and the suite's other health fields as unknown. It now defines `capabilities`
+  (`HealthCapabilities`: `process`, `web_view_cache`) and allows other fields. The response itself is unchanged.
+  argus-sightline should regenerate its types.
 - **Two `change` runs on one job no longer delete each other's working rasters.** Each run now has its own scratch
   directory; they shared `.change-work`, which every run wiped as it started and ended.
 - **A failed `contours` re-run no longer leaves `job.json` naming contours that are gone.** The previous run's

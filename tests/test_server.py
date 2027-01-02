@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -113,8 +114,11 @@ def test_health_matches_its_model(roots) -> None:  # type: ignore[no-untyped-def
     from argus_survey.models import HealthInfo
 
     body = client(roots, False).get("/health").json()
-    # The fields clients were given (argus-sightline's generated HealthInfo) are all still there, unchanged.
-    info = HealthInfo.model_validate({name: body[name] for name in HealthInfo.model_fields})
+    # The whole body, as a client checks it against the published schema: every field clients were given
+    # (argus-sightline's generated HealthInfo) is there, and the suite's own ones are allowed.
+    info = HealthInfo.model_validate(body)
+    assert HealthInfo.model_fields.keys() <= body.keys()
+    assert info.capabilities.model_dump() == {"process": False, "web_view_cache": True}
     assert info.service == "argus-survey" and info.status == "ok" and info.read_only is True
     assert info.version == __version__
     assert set(body["tools"]) == {"pdal", "gdal", "proj"}
@@ -641,6 +645,28 @@ def test_a_non_mapping_step_result_is_refused_not_coerced(roots, monkeypatch: py
         assert "result" not in body
 
 
+@pytest.mark.parametrize(
+    ("value", "why"),
+    [
+        (Path("/data/in/a.laz"), "PosixPath is not JSON serializable"),
+        (datetime(2027, 1, 2, tzinfo=UTC), "datetime is not JSON serializable"),
+        (b"ab", "bytes is not JSON serializable"),
+        (float("nan"), "not JSON compliant"),
+    ],
+)
+def test_a_mapping_with_a_non_json_value_is_refused(roots, monkeypatch, value: object, why: str) -> None:  # type: ignore[no-untyped-def]
+    """A mapping is a wire result only if everything in it is JSON, at any depth."""
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+
+    JobStore(roots[1]).open("j1", create=True)
+    monkeypatch.setattr(qa_mod, "qa", lambda job, **_kw: {"nested": [{"v": value}]})
+    event, body = sse(client(roots, True).post("/jobs/j1/qa", json={}).text)[-1]
+    assert event == "error"
+    assert body["message"].startswith("internal error: TypeError: step 'qa' result has no wire form: ")
+    assert why in body["message"]
+
+
 def test_done_carries_a_wire_result_for_run_and_report(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     """`run` returns a Job and `report` a Path; neither may reach a client as a repr or a host path."""
     from argus_survey import pipeline
@@ -662,6 +688,31 @@ def test_done_carries_a_wire_result_for_run_and_report(roots, monkeypatch: pytes
     assert (row.job_id, row.steps_done, row.products) == ("j1", ["report"], ["report"])
 
     event, done = sse(c.post("/jobs/j1/report", json={}).text)[-1]
+    assert event == "done" and done["result"] == {"path": "report.html"}
+
+
+def test_a_step_result_outside_the_job_dir_is_refused_by_name(roots, tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A file a client can't fetch from the job is an error that names the step, whether the path or a link leads out."""
+    from argus_survey import report as report_mod
+    from argus_survey.jobs import JobStore
+
+    job = JobStore(roots[1]).open("j1", create=True)
+    job.path("report.html").write_text("<p>ok</p>", encoding="utf-8")
+    (job.dir / "linked.laz").symlink_to(tmp_path / "secret.laz")
+    alias = tmp_path / "alias"
+    alias.symlink_to(job.dir, target_is_directory=True)
+    c = client(roots, True)
+
+    def posted(path: Path) -> tuple[str, dict]:  # type: ignore[type-arg]
+        monkeypatch.setattr(report_mod, "report", lambda _job: path)
+        return sse(c.post("/jobs/j1/report", json={}).text)[-1]
+
+    for bad in (tmp_path / "secret.laz", job.dir / ".." / ".." / "secret.laz", job.dir / "linked.laz"):
+        event, body = posted(bad)
+        assert event == "error", bad
+        assert body["message"] == f"step 'report' returned a file outside its job directory: {bad.name!r}"
+
+    event, done = posted(alias / "report.html")  # the same file by another route is still the job's
     assert event == "done" and done["result"] == {"path": "report.html"}
 
 
