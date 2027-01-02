@@ -160,7 +160,10 @@ def step_result(job: Job, step: str, result: Any) -> dict[str, Any]:
     # dict() would also accept a list of pairs and send that out looking valid. Only a mapping has a wire form;
     # anything else must fail here, not go out as its repr.
     if isinstance(result, Mapping):
-        return dict(result)
+        try:  # its values too: a Path or datetime in it would otherwise go out as whatever the encoder makes of it
+            return json.loads(json.dumps(dict(result), allow_nan=False))
+        except (TypeError, ValueError) as exc:
+            raise TypeError(f"step {step!r} result has no wire form: {exc}") from exc
     raise TypeError(f"step result has no wire form: {type(result).__name__}")
 
 

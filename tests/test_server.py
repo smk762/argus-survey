@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -639,6 +640,28 @@ def test_a_non_mapping_step_result_is_refused_not_coerced(roots, monkeypatch: py
         assert event == "error", bad
         assert body["message"] == f"internal error: TypeError: step result has no wire form: {type(bad).__name__}"
         assert "result" not in body
+
+
+@pytest.mark.parametrize(
+    ("value", "why"),
+    [
+        (Path("/data/in/a.laz"), "PosixPath is not JSON serializable"),
+        (datetime(2027, 1, 2, tzinfo=UTC), "datetime is not JSON serializable"),
+        (b"ab", "bytes is not JSON serializable"),
+        (float("nan"), "not JSON compliant"),
+    ],
+)
+def test_a_mapping_with_a_non_json_value_is_refused(roots, monkeypatch, value: object, why: str) -> None:  # type: ignore[no-untyped-def]
+    """A mapping is a wire result only if everything in it is JSON, at any depth."""
+    from argus_survey import qa as qa_mod
+    from argus_survey.jobs import JobStore
+
+    JobStore(roots[1]).open("j1", create=True)
+    monkeypatch.setattr(qa_mod, "qa", lambda job, **_kw: {"nested": [{"v": value}]})
+    event, body = sse(client(roots, True).post("/jobs/j1/qa", json={}).text)[-1]
+    assert event == "error"
+    assert body["message"].startswith("internal error: TypeError: step 'qa' result has no wire form: ")
+    assert why in body["message"]
 
 
 def test_done_carries_a_wire_result_for_run_and_report(roots, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
